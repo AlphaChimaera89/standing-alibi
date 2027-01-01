@@ -65,8 +65,8 @@ time { font-weight: 700; font-size: 20px; font-variant-numeric: tabular-nums; }
 .axis { font-family: 'Familjen Grotesk', sans-serif; font-weight: 700; fill: var(--ink); }
 .room-label text { font-family: 'Familjen Grotesk', sans-serif; font-weight: 700; fill: #2a1c18; }
 .ring { pointer-events: none; }
-.ring circle { fill: none; stroke: #ffcf4d; stroke-width: 9; stroke-dasharray: 100; stroke-dashoffset: 100; animation: fill linear 90ms forwards; transform-box: fill-box; transform-origin: center; rotate: -90deg; }
-@keyframes fill { to { stroke-dashoffset: 0; } }
+.ring circle { fill: none; stroke: #ffcf4d; stroke-width: 9; stroke-dasharray: 100; stroke-dashoffset: 100; visibility: hidden; animation: fill linear 90ms forwards; transform-box: fill-box; transform-origin: center; rotate: -90deg; }
+@keyframes fill { from { visibility: visible; } to { visibility: visible; stroke-dashoffset: 0; } }
 .hits rect { fill: transparent; cursor: pointer; outline: none; }
 @media (hover: hover) { .hits rect:hover { fill: #fff; fill-opacity: .25; } }
 .hits rect:focus-visible { stroke: var(--red); stroke-width: 9; box-shadow: none; }

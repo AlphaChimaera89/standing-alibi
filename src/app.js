@@ -12,7 +12,8 @@ const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // ---------- saved progress (this browser only) ----------
 document.body.insertAdjacentHTML('afterbegin', studio());
-const HOLD = 380; // milliseconds to hold before a click becomes a placement
+const HOLD = 750; // milliseconds to hold before a click becomes a placement
+const RING = 300; // the ring only shows after this long, so a plain click never sees it
 const KEY = 'standing-alibi-2';
 let save = { solved: {}, boards: {}, shade: true, rules: false };
 try { save = { ...save, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch { /* private window */ }
@@ -138,7 +139,7 @@ function rules() {
     <p>Every statement is true, except in Perjury cases, where the culprit’s is a lie. North is up. Every case has one answer, and you never need to guess.</p>
     <h3>Working it out</h3>
     <p>Choose a person, then work on the plan:</p>
-    <ul class="how"><li><b>Click</b> a square to pencil them in. Click again to rub it out.</li><li><b>Hold</b> to place them. Their other pencil marks go. Hold again to take them off.</li><li><b>Right-click</b> to cross a square off. Any pencil marks in it go. You can drag.</li></ul>
+    <ul class="how"><li><b>Click</b> a square to pencil them in. Click again to rub it out.</li><li><b>Hold</b> until the ring closes to place them. Their row and column are crossed off, and the pencil marks there go. Hold again to take them off.</li><li><b>Right-click</b> to cross off any square, furniture included. Any pencil marks in it go. You can drag.</li></ul>
     <p>On a touchscreen, tap to pencil and hold to place, or switch to “Cross off” under the plan. On a keyboard, press a person’s initial to choose them, use the arrow keys to move, Enter to pencil, Shift+Enter to place and X to cross off.</p>
     <button class="go" data-close>Start looking</button>`, 'rules');
 }
@@ -160,7 +161,7 @@ function play(cs) {
   const fresh = () => ({ at: Array(n).fill(null), x: [], pen: {} });
   run = { cs, S: b?.at?.length === n ? { at: b.at, x: b.x, pen: b.pen } : fresh(), time: b?.time || 0, help: b?.help || 0, done: false };
   if (run.S.at.every((c, p) => c === cs.solution[p])) Object.assign(run, { S: fresh(), time: 0, help: 0 });
-  let who = 0, tool = 'pen', focus = 0, undo = [], redo = [], drag = null, held = null, lit = null;
+  let who = 0, tool = 'pen', focus = 0, undo = [], redo = [], drag = null, held = null, lit = null, hinting = false;
   const me = run, name = (p) => cs.people[p].name, objAt = {};
   for (const k in cs.objects) for (const c of cs.objects[k]) objAt[c] = k;
   const solid = (c) => objAt[c] && !OBJECTS[objAt[c]].stand;
@@ -188,7 +189,7 @@ function play(cs) {
       </div>
       <p class="status" role="status"></p>
       <p class="tips">${matchMedia('(hover: none)').matches ? 'Tap to pencil, hold to place.' : 'Click to pencil, hold to place, right-click to cross off.'}</p>
-      <label class="opt"><input type="checkbox" ${save.shade ? 'checked' : ''}> Shade rows and columns that are taken</label>
+      <label class="opt"><input type="checkbox" ${save.shade ? 'checked' : ''}> Cross off rows and columns that are taken</label>
       <div class="key"><ul class="rooms">${cs.roomNames.map((r, i) => `<li><i style="background:${FLOORS[i]}"></i>${esc(r)}</li>`).join('')}</ul>
       ${[['You can stand on', true], ['Solid', false]].map(([t, st]) => { const k = kinds.filter((o) => OBJECTS[o].stand === st); return k.length ? `<div><b>${t}</b><ul>${k.map((o) => `<li><svg viewBox="0 0 100 96" aria-hidden="true"><use href="#o-${o}" width="100" height="100"/></svg>${OBJECTS[o].name}</li>`).join('')}</ul></div>` : ''; }).join('')}</div>
     </section>
@@ -207,25 +208,28 @@ function play(cs) {
   const say = (t) => { $('.plan .status').textContent = t; };
   const cellName = (c) => {
     const p = run.S.at.indexOf(c);
-    return `Row ${Math.floor(c / n) + 1}, column ${c % n + 1}, ${cs.roomNames[G.room[c]]}${objAt[c] ? `, ${OBJECTS[objAt[c]].name}` : ''}${p >= 0 ? `, ${name(p)}` : run.S.x.includes(c) ? ', crossed off' : ''}`;
+    return `Row ${Math.floor(c / n) + 1}, column ${c % n + 1}, ${cs.roomNames[G.room[c]]}${objAt[c] ? `, ${OBJECTS[objAt[c]].name}` : ''}${p >= 0 ? `, ${name(p)}` : run.S.x.includes(c) || taker(c) >= 0 ? ', crossed off' : ''}`;
   };
 
+  // Who, other than `but`, already has this square's row or column?
+  const taker = (c, but = -1) => (save.shade ? run.S.at.findIndex((d, p) => p !== but && d !== null && d !== c && (Math.floor(d / n) === Math.floor(c / n) || d % n === c % n)) : -1);
+  const closeHint = () => { hinting = false; lit = null; const b = $('.help'); b.innerHTML = ''; b.hidden = false; };
+
   function draw() {
-    const S = run.S, used = new Set();
-    if (save.shade) S.at.forEach((c) => { if (c !== null) for (let i = 0; i < n; i++) { used.add(Math.floor(c / n) * n + i); used.add(i * n + (c % n)); } });
+    const S = run.S;
     let m = '';
     for (let c = 0; c < n * n; c++) {
       const x = (c % n) * 100, y = Math.floor(c / n) * 100;
-      if (solid(c) || S.at.includes(c)) continue;
-      if (used.has(c)) m += `<rect x="${x}" y="${y}" width="100" height="100" fill="#1c1420" opacity=".36"/>`;
-      if (S.x.includes(c)) m += `<path d="M${x + 30} ${y + 36}l40 40m0 -40l-40 40" stroke="#fff" stroke-width="17" stroke-linecap="round"/><path d="M${x + 30} ${y + 36}l40 40m0 -40l-40 40" stroke="#c22f1c" stroke-width="9" stroke-linecap="round"/>`;
+      if (S.at.includes(c) || !(S.x.includes(c) || taker(c) >= 0)) continue;
+      const d = `M${x + 30} ${y + 34}l40 40m0 -40l-40 40`; // lighter over furniture, so you can still see what it is
+      m += `<g opacity="${solid(c) ? 0.72 : 1}"><path d="${d}" stroke="#fff" stroke-width="16" stroke-linecap="round"/><path d="${d}" stroke="#c22f1c" stroke-width="8.500" stroke-linecap="round"/></g>`;
     }
     if (lit) for (const c of lit) m += `<rect x="${(c % n) * 100 + 7}" y="${Math.floor(c / n) * 100 + 7}" width="86" height="86" rx="8" fill="none" stroke="#c22f1c" stroke-width="7" stroke-dasharray="14 9"/>`;
     $('.marks').innerHTML = m;
     let t = '';
     // every person has their own corner of the square, so marks never jump about
     const cols = n > 9 ? 4 : 3, rows = Math.ceil(n / cols), sw = 88 / cols, sh = 84 / rows, fs = Math.min(sw, sh) * 0.9;
-    for (const c in S.pen) if (!S.at.includes(+c)) for (const p of S.pen[c]) {
+    for (const c in S.pen) if (!S.at.includes(+c) && taker(+c) < 0) for (const p of S.pen[c]) {
       const x = (c % n) * 100 + 6 + sw * (p % cols + 0.5), y = Math.floor(c / n) * 100 + 11 + sh * (Math.floor(p / cols) + 0.5), k = fs * 0.5;
       t += `<g class="pen${p === who ? ' on' : ''}"><rect x="${x - k}" y="${y - k}" width="${2 * k}" height="${2 * k}" rx="5"/><text x="${x}" y="${y + fs * 0.33}" font-size="${fs * 0.92}" text-anchor="middle">${name(p)[0]}</text></g>`;
     }
@@ -246,13 +250,14 @@ function play(cs) {
     $('.strip p').innerHTML = `<b>${name(who)}</b> ${$(`[data-p="${who}"] .says`).innerHTML}`;
     app.querySelectorAll('[data-tool]').forEach((el) => { el.setAttribute('aria-pressed', el.dataset.tool === tool); });
     $('[data-do=undo]').disabled = !undo.length; $('[data-do=redo]').disabled = !redo.length;
+    const hb = $('[data-do=hint]'); hb.textContent = hinting ? 'Hide hint' : 'Hint'; hb.setAttribute('aria-expanded', hinting);
     $('.accuse').disabled = S.at.includes(null) || run.done;
   }
   const snap = () => JSON.stringify(run.S);
   function change(f) {
     if (run.done) return;
     const before = snap(); f(run.S);
-    if (snap() !== before) { undo.push(before); redo = []; lit = null; $('.help').innerHTML = ''; stash(); }
+    if (snap() !== before) { undo.push(before); redo = []; closeHint(); stash(); }
     draw();
   }
   const pick = (p) => { who = p; draw(); };
@@ -265,6 +270,7 @@ function play(cs) {
     if (there >= 0) S.at[there] = null;
     S.at[p] = c; S.x = S.x.filter((d) => d !== c);
     for (const d of Object.keys(S.pen)) rub(S, d, p);
+    if (save.shade) for (let i = 0; i < n; i++) { rub(S, Math.floor(c / n) * n + i); rub(S, i * n + (c % n)); } // the row and column are taken
   };
   const blocked = (c) => {
     if (solid(c)) say(`Nobody can stand on the ${OBJECTS[objAt[c]].name}. Row ${Math.floor(c / n) + 1}, column ${c % n + 1}, ${cs.roomNames[G.room[c]]}.`);
@@ -275,15 +281,18 @@ function play(cs) {
       const there = run.S.at.indexOf(c);
       if (there >= 0) { pick(there); say(`${name(there)} chosen. Hold here to take them off.`); return; }
       if (run.S.x.includes(c)) { say('That square is crossed off. Right-click it to clear the cross.'); return; }
+      if (taker(c, who) >= 0) { say(`${name(taker(c, who))} already has that row or column.`); return; }
       if (run.S.at[who] !== null) { say(`${name(who)} is already placed. Hold on a square to move them.`); return; }
       change((S) => { if (S.pen[c]?.includes(who)) rub(S, c, who); else S.pen[c] = [...(S.pen[c] || []), who]; });
       say(cellName(c));
     },
     place(c) {
+      if (run.S.at[who] !== c && taker(c, who) >= 0) { say(`${name(taker(c, who))} already has that row or column. Take them off first.`); return; }
       change((S) => { if (S.at[who] === c) S.at[who] = null; else put(S, who, c); });
       say(cellName(c));
     },
     x(c) {
+      if (!run.S.at.includes(c) && !run.S.x.includes(c) && taker(c) >= 0) { say(`Crossed off because ${name(taker(c))} has that row or column.`); return; }
       change((S) => {
         const there = S.at.indexOf(c);
         if (there >= 0) { S.at[there] = null; return; }
@@ -292,7 +301,7 @@ function play(cs) {
       say(cellName(c));
     },
   };
-  const mark = (c, as) => { focus = c; if (!blocked(c)) acts[as](c); };
+  const mark = (c, as) => { focus = c; if (as === 'x' || !blocked(c)) acts[as](c); };
 
   const cellOf = (e) => { const el = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('.hits rect'); return el ? +el.dataset.c : null; };
   const hits = $('.hits');
@@ -304,21 +313,21 @@ function play(cs) {
     if (e.button === 1 || Number.isNaN(c) || run.done) return;
     letGo();
     if (e.button === 2 || (tool === 'x' && e.pointerType === 'mouse')) {
-      if (!solid(c) && !run.S.at.includes(c)) drag = { add: !run.S.x.includes(c), seen: new Set([c]) };
+      if (!run.S.at.includes(c)) drag = { add: !run.S.x.includes(c), seen: new Set([c]) };
       mark(c, 'x');
       return;
     }
-    if (blocked(c)) return;
+    if (tool !== 'x' && blocked(c)) return;
     const x = (c % n) * 100 + 50, y = Math.floor(c / n) * 100 + 53;
-    held = { c, x: e.clientX, y: e.clientY, as: tool, timer: setTimeout(() => { letGo(); navigator.vibrate?.(15); mark(c, 'place'); }, HOLD) };
-    ring.innerHTML = `<circle cx="${x}" cy="${y}" r="41" pathLength="100" style="animation-duration:${HOLD - 90}ms"/>`;
+    held = { c, x: e.clientX, y: e.clientY, as: tool, timer: solid(c) ? 0 : setTimeout(() => { letGo(); navigator.vibrate?.(15); mark(c, 'place'); }, HOLD) };
+    if (!solid(c)) ring.innerHTML = `<circle cx="${x}" cy="${y}" r="41" pathLength="100" style="animation-delay:${RING}ms;animation-duration:${HOLD - RING}ms"/>`;
   });
   hits.addEventListener('pointermove', (e) => {
     if (run !== me) return;
     if (held && Math.hypot(e.clientX - held.x, e.clientY - held.y) > 12 && cellOf(e) !== held.c) letGo();
     if (!drag) return;
     const c = cellOf(e);
-    if (c === null || drag.seen.has(c) || solid(c) || run.S.at.includes(c)) return;
+    if (c === null || drag.seen.has(c) || run.S.at.includes(c) || (taker(c) >= 0 && !run.S.x.includes(c))) return;
     drag.seen.add(c);
     if (run.S.x.includes(c) !== drag.add) mark(c, 'x');
   });
@@ -343,8 +352,8 @@ function play(cs) {
 
   function act(what) {
     if (run.done && what !== 'zoom') return;
-    if (what === 'undo' && undo.length) { redo.push(snap()); run.S = JSON.parse(undo.pop()); stash(); }
-    if (what === 'redo' && redo.length) { undo.push(snap()); run.S = JSON.parse(redo.pop()); stash(); }
+    if (what === 'undo' && undo.length) { redo.push(snap()); run.S = JSON.parse(undo.pop()); closeHint(); stash(); }
+    if (what === 'redo' && redo.length) { undo.push(snap()); run.S = JSON.parse(redo.pop()); closeHint(); stash(); }
     if (what === 'clear') { change((S) => Object.assign(S, fresh())); say('Board cleared. Undo brings it back.'); }
     if (what === 'hint') hint();
     if (what === 'zoom') { const on = $('.plan').classList.toggle('zoomed'); $('.zoom').setAttribute('aria-pressed', on); }
@@ -352,8 +361,14 @@ function play(cs) {
   }
 
   // ---------- hints: where to look, then why, then the answer ----------
+  let hintLit = null, hintReady = false;
   function hint() {
-    const box = $('.help'), S = run.S, wrong = S.at.map((c, p) => p).filter((p) => S.at[p] !== null && S.at[p] !== cs.solution[p]);
+    const box = $('.help');
+    if (hinting) { hinting = false; hintReady = true; hintLit = lit; lit = null; box.hidden = true; return; }
+    hinting = true;
+    if (hintReady && box.hidden) { box.hidden = false; lit = hintLit; box.scrollIntoView({ block: 'nearest' }); return; }
+    const S = run.S, wrong = S.at.map((c, p) => p).filter((p) => S.at[p] !== null && S.at[p] !== cs.solution[p]);
+    lit = null;
     run.help++; stash();
     const show = (html) => { box.innerHTML = html; box.scrollIntoView({ block: 'nearest', behavior: calm() ? 'auto' : 'smooth' }); };
     if (wrong.length) {
@@ -384,6 +399,7 @@ function play(cs) {
 
   // ---------- the accusation ----------
   function accuse() {
+    closeHint(); draw();
     const S = run.S, box = $('.help'), at = S.at, R = (c) => Math.floor(c / n);
     if (at.some((c, p) => c !== cs.solution[p])) {
       const mates = at.map((c, p) => p).filter((p) => p !== V && G.room[at[p]] === G.room[at[V]]);

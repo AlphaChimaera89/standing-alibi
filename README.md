@@ -24,7 +24,7 @@ On your computer: run `npm start` and open <http://localhost:8080>. (Opening `in
 | Place them, or take them off | Hold the left button | Hold | Shift+Enter |
 | Cross a square off | Right-click (you can drag) | "Cross off", then tap | X |
 
-Crossing a square off clears the pencil marks in it. Placing someone clears the rest of their pencil marks.
+Crossing a square off clears the pencil marks in it. Placing someone clears the rest of their pencil marks, crosses off their row and column, and clears everyone's marks there. Take them off and those crosses go too. You can turn the automatic crosses off under the plan.
 
 ## Rules
 
