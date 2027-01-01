@@ -21,7 +21,48 @@ export const OBJECTS = {
   chair: { name: 'chair', stand: true },
   rug: { name: 'rug', stand: true },
   bunk: { name: 'bunk', stand: true },
+  // out of doors
+  tree: { name: 'oak tree', stand: false, group: 'tree' },
+  pine: { name: 'pine tree', stand: false, group: 'tree' },
+  palm: { name: 'palm tree', stand: false, group: 'tree' },
+  cactus: { name: 'cactus', stand: false },
+  bush: { name: 'bush', stand: false },
+  boulder: { name: 'boulder', stand: false },
+  cow: { name: 'cow', stand: false, group: 'animal' },
+  horse: { name: 'horse', stand: false, group: 'animal' },
+  sheep: { name: 'sheep', stand: false, group: 'animal' },
+  dog: { name: 'dog', stand: false, group: 'animal' },
+  goose: { name: 'goose', stand: false, group: 'animal' },
+  flamingo: { name: 'flamingo', stand: false, group: 'animal' },
+  camel: { name: 'camel', stand: false, group: 'animal' },
+  tortoise: { name: 'tortoise', stand: false, group: 'animal' },
+  zebra: { name: 'zebra', stand: false, group: 'animal' },
+  elephant: { name: 'elephant', stand: false, group: 'animal' },
+  car: { name: 'car', stand: false, group: 'vehicle' },
+  camper: { name: 'camper van', stand: false, group: 'vehicle' },
+  tractor: { name: 'tractor', stand: false, group: 'vehicle' },
+  jeep: { name: 'jeep', stand: false, group: 'vehicle' },
+  bicycle: { name: 'bicycle', stand: false, group: 'vehicle' },
+  engine: { name: 'steam engine', stand: false, group: 'vehicle' },
+  tent: { name: 'tent', stand: false },
+  campfire: { name: 'campfire', stand: false },
+  haybale: { name: 'hay bale', stand: false },
+  beehive: { name: 'beehive', stand: false },
+  well: { name: 'well', stand: false },
+  fountain: { name: 'fountain', stand: false },
+  signpost: { name: 'signpost', stand: false },
+  stall: { name: 'market stall', stand: false },
+  blanket: { name: 'picnic blanket', stand: true },
+  deckchair: { name: 'deckchair', stand: true },
+  bench: { name: 'bench', stand: true },
+  flowers: { name: 'flower bed', stand: true, prep: 'in' },
+  rowboat: { name: 'rowboat', stand: true, prep: 'in' },
+  water: { name: 'water', stand: false }, // each case says whether people can wade: see canStand
 };
+export const canStand = (puz, o) => (o === 'water' ? !!puz.wade : OBJECTS[o].stand);
+// "@animal" and the like mean any object in that group.
+export const GROUPS = { animal: 'animal', vehicle: 'vehicle', tree: 'tree' };
+export const isKind = (o, want) => o !== null && o !== undefined && (o === want || (want[0] === '@' && OBJECTS[o].group === want.slice(1)));
 
 const DIRS = {
   N: { axis: 'row', sign: -1, word: 'north' },
@@ -30,7 +71,12 @@ const DIRS = {
   E: { axis: 'col', sign: 1, word: 'east' },
 };
 const NUM = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
-const WEAR = { hat: 'a hat', glasses: 'glasses' };
+const WEAR = { hat: 'a hat', glasses: 'glasses', scarf: 'a scarf' };
+// Ways of sorting people: [one, several]
+export const SETS = {
+  all: ['person', 'people'], hat: ['person in a hat', 'people in hats'], glasses: ['person in glasses', 'people in glasses'],
+  scarf: ['person in a scarf', 'people in scarves'], beard: ['person with a beard', 'people with beards'], woman: ['woman', 'women'], man: ['man', 'men'],
+};
 const article = (w) => (/^[aeiou]/.test(w) ? 'an ' : 'a ') + w;
 
 // ---------- cell sets ----------
@@ -62,7 +108,7 @@ function geometry(puz) {
   const room = [], obj = [];
   for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) { room.push(puz.rooms[r].charCodeAt(c) - 97); obj.push(null); }
   for (const [k, cells] of Object.entries(puz.objects)) for (const c of cells) obj[c] = k;
-  const all = [...Array(nn).keys()], open = all.filter((c) => !obj[c] || OBJECTS[obj[c]].stand);
+  const all = [...Array(nn).keys()], open = all.filter((c) => !obj[c] || canStand(puz, obj[c]));
   const P = puz.people.length, V = P - 1; // the victim is always last
   const line = (f) => [...Array(n).keys()].map((i) => maskOf(W, all.filter((c) => f(c) === i)));
   const rowM = line((c) => Math.floor(c / n)), colM = line((c) => c % n);
@@ -100,16 +146,21 @@ export function peopleSet(G, set) {
 // Squares where a single-person clue is satisfied.
 export function cellTest(G, cl) {
   const { n, room, obj, near } = G;
-  const by = (c, o) => near[c].some((d) => obj[d] === o), here = (c) => cl.room === undefined || room[c] === cl.room;
+  const by = (c, o) => near[c].some((d) => isKind(obj[d], o)), here = (c) => cl.room === undefined || room[c] === cl.room;
   switch (cl.t) {
     case 'in': return (c) => room[c] === cl.room;
     case 'notin': return (c) => room[c] !== cl.room;
     case 'either': return (c) => cl.rooms.includes(room[c]);
     case 'by': return (c) => here(c) && by(c, cl.obj);
     case 'both': return (c) => by(c, cl.objs[0]) && by(c, cl.objs[1]);
-    case 'on': return (c) => here(c) && obj[c] === cl.obj;
+    case 'on': return (c) => here(c) && isKind(obj[c], cl.obj);
     case 'row': return (c) => Math.floor(c / n) === cl.i;
     case 'col': return (c) => c % n === cl.i;
+    case 'inline': { // something of that kind somewhere in the same row or column
+      const f = cl.axis === 'row' ? (c) => Math.floor(c / n) : (c) => c % n, has = new Set();
+      obj.forEach((o, c) => { if (isKind(o, cl.obj)) has.add(f(c)); });
+      return (c) => has.has(f(c));
+    }
     case 'bare': return (c) => !near[c].some((d) => obj[d]);
     case 'edge': return (c) => c < n || c >= n * n - n || c % n === 0 || c % n === n - 1;
     case 'corner': return (c) => {
@@ -144,6 +195,7 @@ function makeConstraint(G, cl) {
   else if (rt) con = relCon(G, cl, rt);
   else if (cl.t === 'mid') con = midCon(G, cl);
   else if (cl.t === 'company') con = countCon(G, cl.p, peopleSet(G, cl.set), cl.k);
+  else if (cl.t === 'beyond') con = beyondCon(G, cl);
   else if (cl.t === 'someone') con = someoneCon(G, cl);
   else if (cl.t === 'tally') con = tallyCon(G, cl);
   else throw new Error('unknown clue ' + cl.t);
@@ -188,6 +240,19 @@ export function lineBits(G, D, p, axis) {
   for (let i = 0; i < G.n; i++) if (meets(D, o, M[i])) s |= 1 << i;
   return s;
 }
+// Further north (or south, west, east) than every one of a group of people.
+function beyondCon(G, cl) {
+  const [axis, sign] = [DIRS[cl.d].axis, DIRS[cl.d].sign], others = peopleSet(G, cl.set).filter((q) => q !== cl.p);
+  const run = (want) => (D) => {
+    const a = lineBits(G, D, cl.p, axis), them = others.map((q) => lineBits(G, D, q, axis));
+    for (let i = 0; i < G.n; i++) if (a >> i & 1) {
+      const past = (1 << i) - 1, before = ~((2 << i) - 1), ok = sign > 0 ? past : before, not = sign > 0 ? before : past;
+      if (want ? them.every((b) => b & ok) : them.some((b) => b & not)) return true;
+    }
+    return false;
+  };
+  return { cost: 3, who: [cl.p, ...others], can: run(true), cannot: run(false) };
+}
 function midCon(G, cl) {
   const run = (want) => (D) => {
     const a = lineBits(G, D, cl.p, cl.axis), b = lineBits(G, D, cl.q, cl.axis), c = lineBits(G, D, cl.r, cl.axis);
@@ -225,14 +290,14 @@ function countCon(G, p, set, k) {
 }
 export function whereMask(G, cl) {
   if (cl.room !== undefined) return G.roomM[cl.room];
-  const t = cl.act === 'on' ? (c) => G.obj[c] === cl.obj : (c) => G.near[c].some((d) => G.obj[d] === cl.obj);
+  const t = !cl.act ? () => true : cl.act === 'on' ? (c) => isKind(G.obj[c], cl.obj) : (c) => G.near[c].some((d) => isKind(G.obj[d], cl.obj));
   return maskOf(G.W, G.open.filter(t));
 }
 function someoneCon(G, cl) {
-  const s = whereMask(G, cl), p = cl.p, W = G.W;
+  const s = whereMask(G, cl), p = cl.p, W = G.W, others = peopleSet(G, cl.set || 'all').filter((q) => q !== p);
   const run = (want) => somewhere(G, p, (D, m, e) => {
     let may = false, must = false;
-    for (let q = 0; q < G.P; q++) if (q !== p) {
+    for (const q of others) {
       let yes = 0, no = 0;
       for (let w = 0, o = q * W; w < W; w++) { const l = D[o + w] & e[w], g = m[w] & s[w]; yes |= l & g; no |= l & ~g; }
       if (yes) { may = true; if (!no) must = true; }
@@ -502,20 +567,30 @@ export function holds(G, con, sol) {
 // ---------- words ----------
 export const roomName = (r) => (/^(Studio|First)/.test(r) ? r : `the ${r}`);
 export const isNote = (puz, cl) => cl.p === undefined || cl.p === puz.people.length - 1;
-export function clueText(puz, cl) {
+// Out of doors there are areas, not rooms.
+export const outside = (puz, s) => (puz.outdoor ? s.replace(/\bA room\b/g, 'An area').replace(/\ba room\b/g, 'an area').replace(/\brooms\b/g, 'areas').replace(/\broom\b(?! for)/g, 'area').replace('crossing a wall', 'crossing a boundary') : s);
+const kindName = (o) => (o === 'water' ? 'water' : article(o[0] === '@' ? GROUPS[o.slice(1)] : OBJECTS[o].name));
+const standing = (o) => (o === 'water' ? 'in the water' : `${OBJECTS[o].prep || 'on'} ${kindName(o)}`);
+/** "in the Orchard", "beside an animal", "on a bench" */
+export const placeWords = (puz, cl) => (cl.room !== undefined ? `in ${roomName(puz.roomNames[cl.room])}` : cl.act === 'on' ? standing(cl.obj) : `beside ${kindName(cl.obj)}`);
+const had = (set) => (set === 'beard' ? 'had a beard' : `wore ${WEAR[set]}`);
+
+export function clueText(puz, cl) { return outside(puz, words(puz, cl)); }
+function words(puz, cl) {
   if (cl.p === puz.people.length - 1) { // evidence about the victim
-    return clueText(puz, { ...cl, p: -1 }).replace('I was', `${puz.people[cl.p].name} was found`).replace(' I forget which.', '');
+    return words(puz, { ...cl, p: -1 }).replace('I was', `${puz.people[cl.p].name} was found`).replace(' I forget which.', '');
   }
   const nm = (i) => puz.people[i].name, rm = (i) => roomName(puz.roomNames[i]);
-  const ob = (o) => OBJECTS[o].name;
   switch (cl.t) {
     case 'in': return `I was in ${rm(cl.room)}.`;
     case 'notin': return `I never set foot in ${rm(cl.room)}.`;
     case 'either': return `I was in ${rm(cl.rooms[0])} or ${rm(cl.rooms[1])}. I forget which.`;
-    case 'by': return cl.room === undefined ? `I was beside ${article(ob(cl.obj))}.` : `I was in ${rm(cl.room)}, beside ${article(ob(cl.obj))}.`;
-    case 'both': return `I was beside ${article(ob(cl.objs[0]))} and ${article(ob(cl.objs[1]))}.`;
-    case 'on': return cl.room === undefined ? `I was on ${article(ob(cl.obj))}.` : `I was in ${rm(cl.room)}, on ${article(ob(cl.obj))}.`;
-    case 'edge': return 'I was against one of the building’s outer walls.';
+    case 'by': return cl.room === undefined ? `I was beside ${kindName(cl.obj)}.` : `I was in ${rm(cl.room)}, beside ${kindName(cl.obj)}.`;
+    case 'both': return `I was beside ${kindName(cl.objs[0])} and ${kindName(cl.objs[1])}.`;
+    case 'on': return cl.room === undefined ? `I was ${standing(cl.obj)}.` : `I was in ${rm(cl.room)}, ${standing(cl.obj)}.`;
+    case 'edge': return puz.outdoor ? 'I was at the very edge of the map.' : 'I was against one of the building’s outer walls.';
+    case 'inline': return `There was ${kindName(cl.obj)} somewhere in my ${cl.axis === 'row' ? 'row' : 'column'}.`;
+    case 'beyond': return `I was further ${DIRS[cl.d].word} than every ${puz.people[cl.p]?.[cl.set] ? 'other ' : ''}${SETS[cl.set][0]}.`;
     case 'row': return `I was in row ${cl.i + 1}.`;
     case 'col': return `I was in column ${cl.i + 1}.`;
     case 'bare': return 'There was nothing at all beside me.';
@@ -531,12 +606,20 @@ export function clueText(puz, cl) {
     case 'mid': return cl.axis === 'row' ? `My row was somewhere between ${nm(cl.q)}’s and ${nm(cl.r)}’s.` : `My column was somewhere between ${nm(cl.q)}’s and ${nm(cl.r)}’s.`;
     case 'company':
       if (cl.set === 'all') return cl.k === 0 ? 'I was alone in my room.' : `Exactly ${NUM[cl.k]} other ${cl.k > 1 ? 'people were' : 'person was'} in the room with me.`;
-      return cl.k === 0 ? `Nobody else in my room wore ${WEAR[cl.set]}.` : `Exactly ${NUM[cl.k]} other ${cl.k > 1 ? 'people' : 'person'} in my room wore ${WEAR[cl.set]}.`;
-    case 'someone': return `Someone else in my room was ${cl.act === 'on' ? 'on' : 'beside'} ${article(ob(cl.obj))}.`;
+      if (cl.set === 'woman' || cl.set === 'man') {
+        const other = puz.people[cl.p]?.[cl.set] ? 'other ' : '', [a, b] = SETS[cl.set];
+        return cl.k === 0 ? `There were no ${other}${b} in my room.` : `Exactly ${NUM[cl.k]} ${other}${cl.k > 1 ? `${b} were` : `${a} was`} in the room with me.`;
+      }
+      return cl.k === 0 ? `Nobody else in my room ${had(cl.set)}.` : `Exactly ${NUM[cl.k]} other ${cl.k > 1 ? 'people' : 'person'} in my room ${had(cl.set)}.`;
+    case 'someone': {
+      if (!cl.set) return `Someone else in my room was ${placeWords(puz, cl)}.`;
+      const other = puz.people[cl.p]?.[cl.set], sex = cl.set === 'woman' || cl.set === 'man', one = SETS[cl.set][0];
+      if (!cl.act) return `At least one ${!sex || other ? 'other ' : ''}${one} was in the room with me.`;
+      return `${sex ? `${other ? 'Another' : 'A'} ${one}` : `Someone else ${one.replace('person ', '')}`} in my room was ${placeWords(puz, cl)}.`;
+    }
     case 'tally': {
-      const who = { all: ['person', 'people'], hat: ['person in a hat', 'people in hats'], glasses: ['person in glasses', 'people in glasses'] }[cl.set];
-      const where = cl.room !== undefined ? `in ${rm(cl.room)}` : `${cl.act === 'on' ? 'on' : 'beside'} ${article(ob(cl.obj))}`;
-      if (cl.k === 0) return cl.set === 'all' ? `Nobody was ${where}.` : `Nobody in ${WEAR[cl.set]} was ${where}.`;
+      const who = SETS[cl.set], where = placeWords(puz, cl);
+      if (cl.k === 0) return cl.set === 'all' ? `Nobody was ${where}.` : cl.set === 'woman' || cl.set === 'man' ? `No ${SETS[cl.set][0]} was ${where}.` : `Nobody ${SETS[cl.set][0].replace('person ', '')} was ${where}.`;
       return `Exactly ${NUM[cl.k]} ${who[cl.k > 1 ? 1 : 0]} ${cl.k > 1 ? 'were' : 'was'} ${where}.`;
     }
   }

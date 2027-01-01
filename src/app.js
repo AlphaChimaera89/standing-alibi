@@ -1,12 +1,16 @@
-import cases from '../data/cases.js';
-import guides from '../data/guides.js';
-import { compile, clueText, isNote, holds, roomName, OBJECTS } from './engine.js';
+import originals from '../data/cases.js';
+import originalGuides from '../data/guides.js';
+import outdoors from '../data/cases-outdoor.js';
+import outdoorGuides from '../data/guides-outdoor.js';
+import { compile, clueText, isNote, holds, roomName, canStand, OBJECTS } from './engine.js';
 import { plan, expand, nextPerson } from './guide.js';
 import { explain } from './explain.js';
-import { CAST, THEMES, TIERS } from './world.js';
+import { THEMES, TIERS } from './world.js';
+import { PLACES, EVERYBODY } from './outdoors.js';
 import { makeCase } from './generate.js';
-import { ART, FLOORS, studio, floorDefs, face } from './art.js';
+import { FLOORS, EDGE, studio, floorDefs, face } from './art.js';
 
+const cases = [...originals, ...outdoors], guides = { ...originalGuides, ...outdoorGuides };
 const app = document.getElementById('app');
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -63,14 +67,15 @@ async function connect() { // merge what the account has with what this browser 
 }
 
 // ---------- new cases from a seed ----------
-const dress = (p, tierId, seed) => p && { ...p, id: `new-${tierId}-${seed}`, title: `Case ${seed}`, intro: `It happened at ${THEMES[p.theme].place}. ${p.people.at(-1).name} is dead, and nobody else has looked at this file before you.` };
+const MADE = /^(new|out)-(\d)-(\d+)$/; // indoors, or out
+const dress = (p, tierId, seed) => p && { ...p, id: `${p.outdoor ? 'out' : 'new'}-${tierId}-${seed}`, title: `Case ${seed}`, intro: `It happened at ${(THEMES[p.theme] || PLACES[p.theme]).place}. ${p.people.at(-1).name} is dead, and nobody else has looked at this file before you.` };
 let maker = null;
 const startWorker = () => (globalThis.WORKER_CODE ? new Worker(URL.createObjectURL(new Blob([globalThis.WORKER_CODE], { type: 'text/javascript' }))) : new Worker(new URL('./worker.js', import.meta.url), { type: 'module' }));
-function make(tier, seed, search, onAttempt) { // resolves with a case, or null
+function make(tier, seed, search, onAttempt, out) { // resolves with a case, or null
   maker?.terminate(); maker = null;
   return new Promise((resolve) => {
     const here = async () => { // no workers available: take turns with the page
-      const themes = Object.keys(THEMES);
+      const themes = Object.keys(out ? PLACES : THEMES);
       for (let i = 0; ; i++) {
         onAttempt(i + 1);
         await new Promise((r) => setTimeout(r, 30));
@@ -82,7 +87,7 @@ function make(tier, seed, search, onAttempt) { // resolves with a case, or null
       const w = maker = startWorker();
       w.onmessage = ({ data }) => { if (data.done) { w.terminate(); resolve(dress(data.cs, tier, data.seed)); } else onAttempt(data.attempt); };
       w.onerror = () => { w.terminate(); if (maker === w) here(); };
-      w.postMessage({ tier, seed, search });
+      w.postMessage({ tier, seed, search, out });
     } catch { here(); }
   });
 }
@@ -95,12 +100,27 @@ function walls(cs, w) {
   for (let r = 0; r <= n; r++) for (let c = 0; c < n; c++) if (at(r, c) !== at(r - 1, c)) d += `M${c * 100} ${r * 100}h100`;
   for (let c = 0; c <= n; c++) for (let r = 0; r < n; r++) if (at(r, c) !== at(r, c - 1)) d += `M${c * 100} ${r * 100}v100`;
   const line = (c, k) => `<path d="${d}" stroke="${c}" stroke-width="${k}" stroke-linecap="square" fill="none"/>`;
+  if (cs.outdoor && w <= 16) return EDGE[cs.edge]((c, k, cap = 'square', dash = '') => `<path d="${d}" stroke="${c}" stroke-width="${k.toFixed(1)}" stroke-linecap="${cap}"${dash ? ` stroke-dasharray="${dash}"` : ''} fill="none"/>`, w);
   return w > 16 ? line('#1f2a4d', w) : line('#2a1c18', w) + line('#7c6251', w * 0.56) + `<g transform="translate(-1.500 -1.500)">${line('#b99c84', w * 0.14)}</g>`;
+}
+const tint = (cs, i) => (cs.tints || FLOORS)[i];
+const icon = (cs, o) => (o === 'water' && cs.wade ? 'shallows' : cs.outdoor && o === 'lamp' ? 'lantern' : cs.outdoor && o === 'clock' ? 'stationclock' : o);
+// Water is drawn as one pool, with a bank wherever it meets dry land.
+function water(cs, plain) {
+  const n = cs.n, cells = cs.objects.water || [], wet = (c, r, k) => r >= 0 && r < n && k >= 0 && k < n && cells.includes(r * n + k) && cs.rooms[r][k] === cs.rooms[Math.floor(c / n)][c % n];
+  if (!cells.length) return '';
+  const d = cells.map((c) => {
+    const r = Math.floor(c / n), k = c % n, N = wet(c, r - 1, k), S = wet(c, r + 1, k), W = wet(c, r, k - 1), E = wet(c, r, k + 1), x0 = k * 100 + (W ? -1 : 11), x1 = k * 100 + (E ? 101 : 89), y0 = r * 100 + (N ? -1 : 11), y1 = r * 100 + (S ? 101 : 89);
+    const q = (a, b) => (a || b ? 0 : 30), [a, b, e, f] = [q(N, W), q(N, E), q(S, E), q(S, W)];
+    return `M${x0 + a} ${y0}H${x1 - b}Q${x1} ${y0} ${x1} ${y0 + b}V${y1 - e}Q${x1} ${y1} ${x1 - e} ${y1}H${x0 + f}Q${x0} ${y1} ${x0} ${y1 - f}V${y0 + a}Q${x0} ${y0} ${x0 + a} ${y0}Z`;
+  }).join('');
+  return `<path d="${d}" fill="none" stroke="#3a2f22" stroke-opacity=".55" stroke-width="15" stroke-linejoin="round"/><path d="${d}" fill="none" stroke="#efdfb4" stroke-width="11" stroke-linejoin="round"/><path d="${d}" fill="${plain ? (cs.wade ? '#93dad3' : '#3a7fae') : `url(#p-${cs.wade ? 'shallow' : 'deep'}P)`}"/>`;
 }
 function thumb(cs, lit) {
   const n = cs.n;
   let s = '';
-  if (lit) for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) s += `<rect x="${c * 100}" y="${r * 100}" width="101" height="101" fill="${FLOORS[cs.rooms[r].charCodeAt(c) - 97]}"/>`;
+  if (lit) for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) s += `<rect x="${c * 100}" y="${r * 100}" width="101" height="101" fill="${tint(cs, cs.rooms[r].charCodeAt(c) - 97)}"/>`;
+  if (lit && cs.outdoor) s += water(cs, true);
   return `<svg viewBox="-12 -12 ${n * 100 + 24} ${n * 100 + 24}" aria-hidden="true">${s}${walls(cs, 22)}</svg>`;
 }
 function roomLabels(cs) { // a plate on the wall above the widest stretch of each room
@@ -114,6 +134,11 @@ function roomLabels(cs) { // a plate on the wall above the widest stretch of eac
       let w = 1; while (top(c + w)) w++;
       if (!best || w > best.w) best = { r, c, w };
     }
+    const fit = (b) => Math.min(big, (b.w * 100 - 34) / (name.length * 0.53));
+    if (cs.outdoor && fit(best) < big * 0.8) for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) { // ragged areas: anywhere the name fits
+      let w = 0; while (cs.rooms[r][c + w] === ch) w++;
+      if (fit({ w }) > fit(best) + 0.5) best = { r, c, w };
+    }
     const size = Math.min(big, (best.w * 100 - 34) / (name.length * 0.53)), wide = name.length * size * 0.53 + 16, h = size * 1.42;
     const x = best.c * 100 + 12, y = best.r * 100 - h / 2;
     return `<g class="room-label"><rect x="${x}" y="${y}" width="${wide}" height="${h}" rx="4" fill="#f7ecd0" stroke="#2a1c18" stroke-width="2"/><text x="${x + wide / 2}" y="${y + h * 0.72}" font-size="${size}" text-anchor="middle">${esc(name)}</text></g>`;
@@ -126,37 +151,44 @@ function home() {
   const begun = (id) => save.boards[id]?.at?.some((x) => x !== null) || Object.keys(save.boards[id]?.pen || {}).length || save.boards[id]?.x?.length;
   const next = cases.find((c) => !save.solved[c.id] && begun(c.id)) || cases.find((c) => !save.solved[c.id]), done = cases.filter((c) => save.solved[c.id]).length;
   const started = next && begun(next.id);
-  const made = [...new Set([...Object.keys(save.solved), ...Object.keys(save.boards)])].filter((id) => id.startsWith('new-') && (save.solved[id] || begun(id))).reverse().slice(0, 12);
+  const made = [...new Set([...Object.keys(save.solved), ...Object.keys(save.boards)])].filter((id) => MADE.test(id) && (save.solved[id] || begun(id))).reverse().slice(0, 12);
   const where = cloud ? 'Progress is saved to your Claude account.' : browserSaves ? 'Progress is saved in this browser.' : 'This browser isn’t letting the game save. Your progress will be lost when you close it.';
+  const card = (c, kind, frame) => {
+    const s = save.solved[c.id], open = begun(c.id) && (!s || save.boards[c.id].replay);
+    return `<li><a href="#${c.id}" class="${kind}${s ? ' lit' : ''}${open ? ' ajar' : ''}"><span class="${frame}">${thumb(c, s || kind === 'plot')}</span><span class="name">${esc(c.title)}</span>${s || open ? `<span class="state">${s ? `<span class="sr">Solved in</span> ✓ ${clock(s.time)}` : ''}${s && open ? ', ' : ''}${open ? (s ? 'replaying' : 'In progress') : ''}</span>` : ''}</a></li>`;
+  };
   app.innerHTML = `<main class="home">
     <section class="pitch">
       <h1>Standing <br>Alibi</h1>
       <p class="lead">Everyone says where they stood. Put them all on the floor plan, and see who was in the room with the victim.</p>
-      ${next ? `<a class="go" href="#${next.id}">${started ? 'Carry on with' : done ? 'Next case:' : 'First case:'} ${esc(next.title)}</a>` : '<p class="lead">Every window is lit. Try a new case below.</p>'}
+      ${next ? `<a class="go" href="#${next.id}">${started ? 'Carry on with' : done ? 'Next case:' : 'First case:'} ${esc(next.title)}</a>` : '<p class="lead">You’ve solved every case. Try a new one below.</p>'}
       <form class="fresh">
         <h2>Need another?</h2>
         <p>Make a brand-new case at any level. It gets its own link, so a friend can play the same one.</p>
+        <div><label for="place">Setting</label><select id="place"><option value="out">Outdoors</option><option value="new">Indoors</option></select></div>
         <div><label for="lvl">Level</label><select id="lvl">${TIERS.map((t) => `<option value="${t.id}">${t.name}</option>`).join('')}</select><button>Make a new case</button></div>
         <p class="status" role="status"></p>
       </form>
-      ${made.length ? `<div class="made"><h2>Cases you’ve made</h2><ul>${made.map((id) => { const [, t, seed] = id.split('-'), s = save.solved[id]; return `<li><a href="#${id}">Case ${seed}</a> ${TIERS[t - 1]?.name || ''}, ${s ? `solved in ${clock(s.time)}` : 'in progress'}</li>`; }).join('')}</ul></div>` : ''}
+      ${made.length ? `<div class="made"><h2>Cases you’ve made</h2><ul>${made.map((id) => { const [kind, t, seed] = id.split('-'), s = save.solved[id]; return `<li><a href="#${id}">Case ${seed}</a> ${TIERS[t - 1]?.name || ''}${kind === 'out' ? ' outdoors' : ''}, ${s ? `solved in ${clock(s.time)}` : 'in progress'}</li>`; }).join('')}</ul></div>` : ''}
       <p class="links"><button class="text" data-rules>How to play</button>${shareButton('Share the game')}<span>${done} of ${cases.length} solved</span></p>
       <p class="saved">${where}</p>
     </section>
     <section class="building" aria-label="Cases">
       <div class="roof" aria-hidden="true"><i></i><i></i></div>
       ${[...TIERS].reverse().map((t) => `<div class="storey"><div class="sign"><h2>${t.name}</h2><p>${t.note}</p></div>
-        <ol>${cases.filter((c) => c.tier === t.id).map((c) => {
-    const s = save.solved[c.id], open = begun(c.id) && (!s || save.boards[c.id].replay);
-    return `<li><a href="#${c.id}" class="window${s ? ' lit' : ''}${open ? ' ajar' : ''}"><span class="pane">${thumb(c, s)}</span><span class="name">${esc(c.title)}</span>${s || open ? `<span class="state">${s ? `<span class="sr">Solved in</span> ✓ ${clock(s.time)}` : ''}${s && open ? ', ' : ''}${open ? (s ? 'replaying' : 'In progress') : ''}</span>` : ''}</a></li>`;
-  }).join('')}</ol></div>`).join('')}
+        <ol>${originals.filter((c) => c.tier === t.id).map((c) => card(c, 'window', 'pane')).join('')}</ol></div>`).join('')}
+    </section>
+    <section class="grounds" aria-label="Outdoor cases">
+      <h2 class="turf">Out in the grounds</h2>
+      <p class="turf">Forty cases under open sky, with water, animals, vehicles and plenty to hide behind. They run from easiest to hardest, just like the building.</p>
+      ${TIERS.map((t) => `<div class="bed"><div class="sign"><h3>${t.name}</h3><p>${t.note}</p></div><ol>${outdoors.filter((c) => c.tier === t.id).map((c) => card(c, 'plot', 'map')).join('')}</ol></div>`).join('')}
     </section></main>`;
   $('[data-rules]').onclick = () => rules(); wireShare('Standing Alibi');
   $('.fresh').onsubmit = async (e) => {
     e.preventDefault();
-    const t = +$('#lvl').value, out = $('.fresh .status'), btn = $('.fresh button');
+    const t = +$('#lvl').value, wild = $('#place').value === 'out', out = $('.fresh .status'), btn = $('.fresh button');
     btn.disabled = true;
-    const cs = await make(t, 10000 + Math.floor(Math.random() * 9e6), true, (i) => { if (out.isConnected) out.textContent = `Drawing floor plans and checking alibis. Attempt ${i}.${t > 3 ? ' Big boards can take a minute.' : ''}`; });
+    const cs = await make(t, 10000 + Math.floor(Math.random() * 9e6), true, (i) => { if (out.isConnected) out.textContent = `Drawing ${wild ? 'maps' : 'floor plans'} and checking alibis. Attempt ${i}.${t > 3 ? ' Big boards can take a minute.' : ''}`; }, wild);
     if (cs && out.isConnected) { ready = cs; location.hash = cs.id; }
   };
 }
@@ -187,8 +219,8 @@ function dialog(html, cls = '') {
 function rules() {
   save.rules = true; keep();
   const ex = (g) => `<svg viewBox="-6 -6 312 212" aria-hidden="true">${g}</svg>`;
-  const floors = `<svg width="0" height="0" style="position:absolute">${floorDefs(['boards', 'tile'], 'r')}</svg>`;
-  const P = (id) => CAST.find((c) => c.id === id);
+  const floors = `<svg width="0" height="0" style="position:absolute">${floorDefs(['boards', 'tile'], 'r')}${floorDefs(['grass', 'meadow'], 'rg', ['#b2d48c', '#e6d27c'])}</svg>`;
+  const P = (id) => EVERYBODY.find((c) => c.id === id);
   const tok = (id, x, y) => `<svg x="${x + 18}" y="${y + 20}" width="64" height="64" viewBox="0 0 100 100"><clipPath id="r-${id}"><circle cx="50" cy="50" r="48"/></clipPath><g clip-path="url(#r-${id})">${face(P(id))}</g></svg>`;
   const two = (a, b) => `<rect width="200" height="200" fill="url(#r-0)"/><rect x="200" width="100" height="200" fill="url(#r-1)"/>${a}<path d="M0 0H300V200H0ZM200 0V200" fill="none" stroke="#2a1c18" stroke-width="11"/><path d="M0 0H300V200H0ZM200 0V200" fill="none" stroke="#7c6251" stroke-width="5"/>${b}`;
   const it = (k, x, y) => `<use href="#o-${k}" x="${x + 6}" y="${y + 8}" width="88" height="88"/>`;
@@ -197,6 +229,8 @@ function rules() {
     <div class="rule">${ex(two('', `${it('table', 0, 0)}${it('chair', 100, 0)}${tok('keiko', 100, 0)}${it('rug', 0, 100)}${it('crate', 200, 100)}`))}<p><b>People can only stand on empty floor, rugs, chairs and bunks.</b> Everything else is solid. “Beside” means directly next to something, not diagonally.</p></div>
     <div class="rule">${ex(two('', `${tok('emeka', 0, 0)}${tok('dagny', 100, 100)}${tok('ivo', 200, 0)}`))}<p><b>The culprit was alone with the victim.</b> The victim was found in a room with exactly one other person. Work out who.</p></div>
     <p><b>Walls count.</b> “Beside” and “next to” only ever mean within the same room, never through a wall. That goes for “diagonally next to” as well.</p>
+    <div class="rule">${ex(`<path d="M0 0H200V200H0Z" fill="url(#rg-0)"/><path d="M200 0H300V200H200Z" fill="url(#rg-1)"/>${water({ n: 3, rooms: ['aab', 'aab', 'aab'], objects: { water: [0, 3] } })}${it('tree', 100, 100)}${it('deckchair', 200, 0)}${it('cow', 200, 100)}<path d="M-6 200H306V206H-6Z" fill="#fff"/>${EDGE.hedge((c, k, cap = 'square', dash = '') => `<path d="M0 0h100M100 0h100M200 0h100M0 200h100M100 200h100M200 200h100M0 0v100M0 100v100M200 0v100M200 100v100M300 0v100M300 100v100" stroke="${c}" stroke-width="${k}" stroke-linecap="${cap}"${dash ? ` stroke-dasharray="${dash}"` : ''} fill="none"/>`, 11)}`)}<p><b>Outdoors, areas take the place of rooms.</b> Hedges, fences, ropes and stone walls separate them. People can stand on benches, deckchairs and picnic blankets, or in flower beds and rowboats. Animals, trees and vehicles are solid. <b>Water changes from case to case:</b> each one tells you whether people could stand in it.</p></div>
+    <p>Some clues are about the people themselves: men and women, hats, glasses, scarves and beards. Outdoor cases list these next to each name.</p>
     <p>Every statement is true, except in Perjury cases, where the culprit’s is a lie. North is up. Every case has one answer, and you never need to guess.</p>
     <h3>Working it out</h3>
     <p>Choose a person, then work on the plan:</p>
@@ -216,7 +250,7 @@ function stash() {
   if (!run.touched && !was) return;
   if (was && JSON.stringify({ ...was, when: 0 }) === JSON.stringify({ ...b, when: 0 })) return;
   save.boards[cs.id] = { ...b, when: Date.now() };
-  const made = Object.keys(save.boards).filter((k) => k.startsWith('new-'));
+  const made = Object.keys(save.boards).filter((k) => MADE.test(k));
   if (made.length > 20) delete save.boards[made[0]];
   keep(`board-${cs.id}`);
 }
@@ -233,7 +267,8 @@ function play(cs) {
   let who = 0, tool = 'pen', focus = 0, undo = [], redo = [], drag = null, held = null, lit = null, hinting = false;
   const me = run, name = (p) => cs.people[p].name, objAt = {};
   for (const k in cs.objects) for (const c of cs.objects[k]) objAt[c] = k;
-  const solid = (c) => objAt[c] && !OBJECTS[objAt[c]].stand;
+  const solid = (c) => objAt[c] && !canStand(cs, objAt[c]), ground = (o) => o !== 'water';
+  const plan_ = cs.outdoor ? 'map' : 'plan', room_ = cs.outdoor ? 'area' : 'room', look = (p) => (cs.outdoor ? [p.woman ? 'woman' : 'man', p.hat && 'hat', p.glasses && 'glasses', p.scarf && 'scarf', p.beard && 'beard'] : [p.hat && 'hat', p.glasses && 'glasses']).filter(Boolean).join(', ');
   const notes = cs.clues.map((c, i) => [c, i]).filter(([c]) => isNote(cs, c));
   const kinds = Object.keys(cs.objects), M = 46 * Math.max(1, n / 8), sayings = (p) => cs.clues.filter((c) => c.p === p).map((c) => clueText(cs, c)).join(' ');
   const roomAt = (c) => cs.rooms[Math.floor(c / n)]?.[c % n];
@@ -241,12 +276,12 @@ function play(cs) {
   app.innerHTML = `<main class="case${n > 8 ? ' big' : ''}">
     <header><a href="#" class="back">All cases</a><div><h1>${esc(cs.title)}</h1><p>${tier.name}</p></div><time aria-label="Time taken">0:00</time>${shareButton('Share this case')}<button class="text" data-rules>How to play</button></header>
     <section class="plan">
-      <div class="frame"><svg class="board" viewBox="${-M} ${-M} ${n * 100 + M + 12} ${n * 100 + M + 12}" role="group" aria-label="Floor plan">${floorDefs(cs.floors)}
+      <div class="frame"><svg class="board" viewBox="${-M} ${-M} ${n * 100 + M + 12} ${n * 100 + M + 12}" role="group" aria-label="${cs.outdoor ? 'Map' : 'Floor plan'}">${floorDefs(cs.floors, 'f', cs.tints)}
         ${[...Array(n).keys()].map((i) => `<text class="axis" x="${i * 100 + 50}" y="${-M * 0.48}" font-size="${M * 0.58}" text-anchor="middle">${i + 1}</text><text class="axis" x="${-M * 0.55}" y="${i * 100 + 50 + M * 0.2}" font-size="${M * 0.58}" text-anchor="middle">${i + 1}</text>`).join('')}
         ${[...Array(n * n).keys()].map((c) => { const r = cs.rooms[Math.floor(c / n)].charCodeAt(c % n) - 97, xy = `x="${(c % n) * 100}" y="${Math.floor(c / n) * 100}" width="100" height="100"`; return `<rect ${xy} fill="url(#f-${r})"/>`; }).join('')}
         <path d="${[...Array(n - 1).keys()].map((i) => `M${i * 100 + 100} 0V${n * 100}M0 ${i * 100 + 100}H${n * 100}`).join('')}" stroke="#1c1420" stroke-opacity=".3" stroke-width="2"/>
         ${[...Array(n * n).keys()].map((c) => { const x = (c % n) * 100, y = Math.floor(c / n) * 100; return `${roomAt(c - n) !== roomAt(c) ? `<rect x="${x}" y="${y}" width="100" height="26" fill="url(#g-wallN)"/>` : ''}${c % n === 0 || roomAt(c - 1) !== roomAt(c) ? `<rect x="${x}" y="${y}" width="18" height="100" fill="url(#g-wallW)"/>` : ''}`; }).join('')}
-        ${Object.entries(objAt).map(([c, k]) => `<use href="#o-${k}" x="${(c % n) * 100 + 7}" y="${Math.floor(c / n) * 100 + 10}" width="86" height="86"/>`).join('')}
+        ${water(cs)}${Object.entries(objAt).filter(([, k]) => ground(k)).map(([c, k]) => `<use href="#o-${icon(cs, k)}" x="${(c % n) * 100 + 7}" y="${Math.floor(c / n) * 100 + 10}" width="86" height="86"/>`).join('')}
         <g class="marks"></g>${walls(cs, 15)}${roomLabels(cs)}<g class="people"></g><g class="ring"></g>
         <g class="hits">${[...Array(n * n).keys()].map((c) => `<rect data-c="${c}" x="${(c % n) * 100}" y="${Math.floor(c / n) * 100}" width="100" height="100" role="button" tabindex="${c ? -1 : 0}"/>`).join('')}</g>
       </svg></div>
@@ -259,16 +294,17 @@ function play(cs) {
       <p class="status" role="status"></p>
       <p class="tips">${matchMedia('(hover: none)').matches ? 'Tap to pencil, hold to place.' : 'Click to pencil, hold to place, right-click to cross off.'}</p>
       <label class="opt"><input type="checkbox" ${save.shade ? 'checked' : ''}> Cross off rows and columns that are taken</label>
-      <div class="key"><ul class="rooms">${cs.roomNames.map((r, i) => `<li><i style="background:${FLOORS[i]}"></i>${esc(r)}</li>`).join('')}</ul>
-      ${[['You can stand on', true], ['Solid', false]].map(([t, st]) => { const k = kinds.filter((o) => OBJECTS[o].stand === st); return k.length ? `<div><b>${t}</b><ul>${k.map((o) => `<li><svg viewBox="0 0 100 96" aria-hidden="true"><use href="#o-${o}" width="100" height="100"/></svg>${OBJECTS[o].name}</li>`).join('')}</ul></div>` : ''; }).join('')}</div>
+      <div class="key"><ul class="rooms">${cs.roomNames.map((r, i) => `<li><i style="background:${tint(cs, i)}"></i>${esc(r)}</li>`).join('')}</ul>
+      ${[['You can stand on', true], ['Solid', false]].map(([t, st]) => { const k = kinds.filter((o) => canStand(cs, o) === st); return k.length ? `<div><b>${t}</b><ul>${k.map((o) => `<li><svg viewBox="0 0 100 96" aria-hidden="true"><use href="#o-${icon(cs, o)}" width="100" height="100"/></svg>${o === 'water' ? (cs.wade ? 'shallow water' : 'deep water') : OBJECTS[o].name}</li>`).join('')}</ul></div>` : ''; }).join('')}</div>
     </section>
     <section class="file">
       <p class="intro">${esc(cs.intro)}</p>
       <div class="done"></div>
+      ${cs.objects.water ? `<p class="waterline ${cs.wade ? 'wade' : 'deep'}"><svg viewBox="0 0 100 96" aria-hidden="true"><use href="#o-${icon(cs, 'water')}" width="100" height="100"/></svg><span>${cs.wade ? '<b>The water here is shallow.</b> People could be standing in it.' : '<b>The water here is deep.</b> Nobody could be standing in it.'}</span></p>` : ''}
       ${cs.liar ? '<p class="perjury">One of these statements is false: the culprit’s. Everyone else is telling the truth, and so are the scene notes.</p>' : ''}
       <ul class="cast">${cs.people.map((p, i) => {
-    const wears = [p.hat && 'hat', p.glasses && 'glasses'].filter(Boolean).join(', ');
-    return `<li><button data-p="${i}" class="person${i === V ? ' victim' : ''}">${portrait(p)}<span class="who"><b>${p.name}</b><small>${i === V ? 'The victim' : CAST.find((c) => c.id === p.id).job}${wears ? ` (${wears})` : ''}</small></span><span class="says">${i === V ? `Found with exactly one other person in the room.` : `“${esc(sayings(i))}”`}</span></button></li>`;
+    const wears = look(p);
+    return `<li><button data-p="${i}" class="person${i === V ? ' victim' : ''}">${portrait(p)}<span class="who"><b>${p.name}</b><small>${i === V ? 'The victim' : EVERYBODY.find((c) => c.id === p.id).job}${wears ? ` (${wears})` : ''}</small></span><span class="says">${i === V ? `Found with exactly one other person in the ${room_}.` : `“${esc(sayings(i))}”`}</span></button></li>`;
   }).join('')}</ul>
       ${notes.length ? `<div class="notes"><h2>Notes from the scene</h2><ul>${notes.map(([c, i]) => `<li data-n="${i}">${esc(clueText(cs, c))}</li>`).join('')}</ul></div>` : ''}
       <button class="go accuse">Name the culprit</button>
@@ -319,7 +355,7 @@ function play(cs) {
       el.setAttribute('aria-pressed', p === who);
     });
     app.querySelectorAll('[data-q]').forEach((el) => { const p = +el.dataset.q; el.setAttribute('aria-pressed', p === who); el.classList.toggle('placed', S.at[p] !== null); });
-    $('.strip p').innerHTML = `<b>${name(who)}</b> ${$(`[data-p="${who}"] .says`).innerHTML}`;
+    $('.strip p').innerHTML = `<b>${name(who)}</b>${cs.outdoor ? ` (${look(cs.people[who])})` : ''} ${$(`[data-p="${who}"] .says`).innerHTML}`;
     app.querySelectorAll('[data-tool]').forEach((el) => { el.setAttribute('aria-pressed', el.dataset.tool === tool); });
     $('[data-do=undo]').disabled = !undo.length || run.done; $('[data-do=redo]').disabled = !redo.length || run.done;
     const hb = $('[data-do=hint]'); hb.textContent = hinting ? 'Hide hint' : 'Hint'; hb.setAttribute('aria-expanded', hinting);
@@ -346,7 +382,7 @@ function play(cs) {
     if (save.shade) for (let i = 0; i < n; i++) { rub(S, Math.floor(c / n) * n + i); rub(S, i * n + (c % n)); } // the row and column are taken
   };
   const blocked = (c) => {
-    if (solid(c)) say(`Nobody can stand on the ${OBJECTS[objAt[c]].name}. Row ${Math.floor(c / n) + 1}, column ${c % n + 1}, ${cs.roomNames[G.room[c]]}.`);
+    if (solid(c)) say(`Nobody can stand ${objAt[c] === 'water' ? 'in this water: it’s too deep' : `on the ${OBJECTS[objAt[c]].name}`}. Row ${Math.floor(c / n) + 1}, column ${c % n + 1}, ${cs.roomNames[G.room[c]]}.`);
     return solid(c);
   };
   const acts = {
@@ -478,7 +514,7 @@ function play(cs) {
       let why;
       if (new Set(at.map(R)).size < n) why = 'Two people share a row.';
       else if (new Set(at.map((c) => c % n)).size < n) why = 'Two people share a column.';
-      else if (mates.length !== 1) why = `${name(V)} has to be in a room with exactly one other person. Here it’s ${mates.length || 'nobody'}.`;
+      else if (mates.length !== 1) why = `${name(V)} has to be in ${cs.outdoor ? 'an area' : 'a room'} with exactly one other person. Here it’s ${mates.length || 'nobody'}.`;
       else {
         const plain = compile({ ...cs, liar: false }), bad = cs.clues.findIndex((c, i) => (cs.liar && c.p === mates[0]) !== !holds(plain, plain.cons[i], at)), cl = cs.clues[bad];
         why = isNote(cs, cl) ? `The scene note “${esc(clueText(cs, cl))}” doesn’t fit.` : cs.liar && cl.p === mates[0] ? `${name(cl.p)} would be the culprit, but that statement would be true. The culprit’s has to be false.` : `${name(cl.p)}’s statement doesn’t fit.`;
@@ -536,12 +572,12 @@ function play(cs) {
       const dim = `<path d="${lost.map((c) => { const [x, y] = spot(c); return `M${x} ${y}h100v100h-100Z`; }).join('')}" fill="#1c1420" opacity=".5"/>`;
       return `${dim}<path d="${no}" stroke="#fff" stroke-width="17" stroke-linecap="round"/><path d="${no}" stroke="#c22f1c" stroke-width="9" stroke-linecap="round"/>${yes}${at}`;
     };
-    const base = `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><symbol id="base" viewBox="${-M} ${-M} ${all + M + 12} ${all + M + 12}">${[...Array(n * n).keys()].map((c) => { const [x, y] = spot(c); return `<rect x="${x}" y="${y}" width="101" height="101" fill="${FLOORS[G.room[c]]}"/>`; }).join('')}<path d="${[...Array(n - 1).keys()].map((i) => `M${i * 100 + 100} 0V${all}M0 ${i * 100 + 100}H${all}`).join('')}" stroke="#1c1420" stroke-opacity=".25" stroke-width="2"/>${Object.entries(objAt).map(([c, k]) => { const [x, y] = spot(c); return `<use href="#o-${k}" x="${x + 10}" y="${y + 12}" width="80" height="80" opacity=".8"/>`; }).join('')}${walls(cs, 15)}${roomLabels(cs)}${[...Array(n).keys()].map((i) => `<text class="axis" x="${i * 100 + 50}" y="${-M * 0.48}" font-size="${M * 0.6}" text-anchor="middle">${i + 1}</text><text class="axis" x="${-M * 0.55}" y="${i * 100 + 50 + M * 0.2}" font-size="${M * 0.6}" text-anchor="middle">${i + 1}</text>`).join('')}</symbol></defs></svg>`;
+    const base = `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><symbol id="base" viewBox="${-M} ${-M} ${all + M + 12} ${all + M + 12}">${[...Array(n * n).keys()].map((c) => { const [x, y] = spot(c); return `<rect x="${x}" y="${y}" width="101" height="101" fill="${tint(cs, G.room[c])}"/>`; }).join('')}${water(cs)}<path d="${[...Array(n - 1).keys()].map((i) => `M${i * 100 + 100} 0V${all}M0 ${i * 100 + 100}H${all}`).join('')}" stroke="#1c1420" stroke-opacity=".25" stroke-width="2"/>${Object.entries(objAt).filter(([, k]) => ground(k)).map(([c, k]) => { const [x, y] = spot(c); return `<use href="#o-${icon(cs, k)}" x="${x + 10}" y="${y + 12}" width="80" height="80" opacity=".8"/>`; }).join('')}${walls(cs, 15)}${roomLabels(cs)}${[...Array(n).keys()].map((i) => `<text class="axis" x="${i * 100 + 50}" y="${-M * 0.48}" font-size="${M * 0.6}" text-anchor="middle">${i + 1}</text><text class="axis" x="${-M * 0.55}" y="${i * 100 + 50 + M * 0.2}" font-size="${M * 0.6}" text-anchor="middle">${i + 1}</text>`).join('')}</symbol></defs></svg>`;
     const box = `${-M} ${-M} ${all + M + 12} ${all + M + 12}`, star0 = (s) => s.star, label = (s, p) => (p === 'all' ? (s.owners ? 'Everyone else' : 'Everyone') : name(p)), views = (s) => [...new Set([...(s.taken ? ['all'] : []), ...(s.owners || []), ...s.points.map((x) => x[0]), s.star])];
     const d = dialog(`${base}<h2 tabindex="-1" autofocus>How to solve ${esc(cs.title)}</h2>
       <p>This is one way through, using only what you were told. Everyone starts out possibly anywhere they could stand. Each step narrows down where one or more people could be, until each has a single square left.</p>
-      <p>On the plans, <b class="ok">green squares</b> are where the chosen person could still be, and <b class="bad">red crosses</b> are squares that step rules out <b>for that person only</b>. Darkened squares were ruled out for them earlier. Somebody else may still belong there, so if you’re following along on your own board, use pencil marks rather than crossing those squares off. When a whole row or column is taken, the picture shows “Everyone else”, and those squares are safe to cross off.</p>
-      <ol class="walk">${steps.map((s, i) => `<li data-i="${i}"><div class="fig"><svg viewBox="${box}" role="img" aria-label="Plan for step ${i + 1}"><use href="#base" x="${-M}" y="${-M}" width="${all + M + 12}" height="${all + M + 12}"/><g class="over">${over(s, star0(s))}</g></svg><div class="chips">Showing ${views(s).length > 1 ? views(s).map((p) => `<button data-star="${p}" aria-pressed="${p === star0(s)}">${label(s, p)}</button>`).join('') : label(s, star0(s))}</div></div><div><h3><span>${i + 1}.</span> ${esc(s.title)}</h3>${stepBody(s)}</div></li>`).join('')}</ol>
+      <p>On the ${plan_}s, <b class="ok">green squares</b> are where the chosen person could still be, and <b class="bad">red crosses</b> are squares that step rules out <b>for that person only</b>. Darkened squares were ruled out for them earlier. Somebody else may still belong there, so if you’re following along on your own board, use pencil marks rather than crossing those squares off. When a whole row or column is taken, the picture shows “Everyone else”, and those squares are safe to cross off.</p>
+      <ol class="walk">${steps.map((s, i) => `<li data-i="${i}"><div class="fig"><svg viewBox="${box}" role="img" aria-label="${cs.outdoor ? 'Map' : 'Plan'} for step ${i + 1}"><use href="#base" x="${-M}" y="${-M}" width="${all + M + 12}" height="${all + M + 12}"/><g class="over">${over(s, star0(s))}</g></svg><div class="chips">Showing ${views(s).length > 1 ? views(s).map((p) => `<button data-star="${p}" aria-pressed="${p === star0(s)}">${label(s, p)}</button>`).join('') : label(s, star0(s))}</div></div><div><h3><span>${i + 1}.</span> ${esc(s.title)}</h3>${stepBody(s)}</div></li>`).join('')}</ol>
       <div class="end"><h3>So who did it?</h3><p>Everyone is placed. ${verdict()} That makes ${name(cs.culprit)} the culprit.</p></div><button class="go" data-close>Close</button>`, 'walkthrough');
     d.addEventListener('click', (e) => {
       const b = e.target.closest('[data-star]');
@@ -573,15 +609,15 @@ addEventListener('pagehide', () => run && stash());
 function route() {
   document.querySelectorAll('dialog').forEach((d) => d.close());
   maker?.terminate(); maker = null;
-  const id = decodeURIComponent(location.hash.slice(1)), known = cases.find((c) => c.id === id), m = id.match(/^new-(\d)-(\d+)$/);
+  const id = decodeURIComponent(location.hash.slice(1)), known = cases.find((c) => c.id === id), m = id.match(MADE);
   if (known) play(known);
   else if (m) {
     if (ready?.id === id) play(ready);
     else {
       stop();
       app.innerHTML = '<p class="loading" role="status">Opening the case file. Big boards can take a few seconds.</p>';
-      if (!TIERS[m[1] - 1]) { location.hash = ''; return; }
-      make(+m[1], +m[2], false, () => {}).then((cs) => { if (location.hash.slice(1) !== id) return; if (cs) play(cs); else { location.hash = ''; } });
+      if (!TIERS[m[2] - 1]) { location.hash = ''; return; }
+      make(+m[2], +m[3], false, () => {}, m[1] === 'out').then((cs) => { if (location.hash.slice(1) !== id) return; if (cs) play(cs); else { location.hash = ''; } });
     }
   } else home();
   scrollTo(0, 0);

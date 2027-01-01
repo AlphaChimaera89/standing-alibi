@@ -3,7 +3,7 @@
 // Each step says what we know, why it matters, and exactly where that leaves
 // each person it affects. Nothing here decides anything: every reason is read
 // off the same candidate squares the solver used.
-import { apply, broken, place, size, cellsOf, clueText, isNote, lineBits, meets, inside, whereMask, peopleSet, roomName, OBJECTS } from './engine.js';
+import { apply, broken, place, size, cellsOf, clueText, isNote, lineBits, meets, inside, whereMask, peopleSet, roomName, placeWords, outside, SETS } from './engine.js';
 
 const NUM = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
 const cap = (s) => s[0].toUpperCase() + s.slice(1);
@@ -58,23 +58,24 @@ const places = (groups, B, p) => { // whole rooms first, then loose squares
     const shown = [...new Map([...all].reverse().map((g) => [g.kind, g])).values()].reverse().slice(0, 2);
     return `${cells.length > shown.length ? 'Every square ruled out here would upset the count. For example, if' : 'If'} ${shown.map((g, i) => `${i ? 'And if ' : ''}${N(q)} had been at ${sq(g.cs[0])}, ${g.r}`).join(' ')}`;
   };
-  const wearing = { all: '', hat: ' in a hat', glasses: ' in glasses' };
+  const wearing = { all: '', hat: ' in a hat', glasses: ' in glasses', scarf: ' in a scarf', beard: ' with a beard' }, sex = (set) => set === 'woman' || set === 'man';
+  const nobody = (set) => (sex(set) ? `no other ${set}` : `nobody else${wearing[set]}`), several = (k, set) => `${NUM[k]} other ${SETS[set][k === 1 ? 0 : 1]}`;
   const masked = (D, p, m, e) => { let yes = 0, no = 0; for (let w = 0; w < G.W; w++) { const l = D[p * G.W + w] & (e ? e[w] : -1); yes |= l & m[w]; no |= l & ~m[w]; } return [!!yes, !!yes && !no]; };
   const tally = (D, who, m, e) => ({ may: who.filter((q) => masked(D, q, m, e)[0]), must: who.filter((q) => masked(D, q, m, e)[1]) });
 
   // Head-counts: "exactly two others were in my room", "alone", and the victim.
   function countWhy(p, set, k, B, q, cells) {
-    const others = peopleSet(G, set).filter((x) => x !== p), kind = wearing[set], kinds = { all: '', hat: ' in hats', glasses: ' in glasses' }[set];
-    const needs = k === 0 ? (set === 'all' ? `${N(p)} was alone` : `nobody else with ${N(p)} was${kind}`) : `${N(p)} needs exactly ${people(k, 'other ')}${k === 1 ? kind : kinds} there`;
+    const others = peopleSet(G, set).filter((x) => x !== p), none = nobody(set);
+    const needs = k === 0 ? (set === 'all' ? `${N(p)} was alone` : sex(set) || set === 'beard' ? `${none} was with ${N(p)}` : `nobody else with ${N(p)} was${wearing[set]}`) : `${N(p)} needs exactly ${several(k, set)} there`;
     if (q === p) { // rooms that fail for the same reason go together
       const why = new Map();
       for (const cs of byRoom(cells)) {
         const { may, must } = tally(B, others, G.roomM[G.room[cs[0]]], G.excl[cs[0]]);
-        const r = may.length < k ? `${may.length ? `only ${and(may.map(N))}` : `nobody else${kind}`} could have been there too, and ${needs}` : `${and(must.map(N))} ${must.length > 1 ? 'were' : 'was'} certainly there, and ${needs}`;
+        const r = may.length < k ? `${may.length ? `only ${and(may.map(N))}` : none} could have been there too, and ${needs}` : `${and(must.map(N))} ${must.length > 1 ? 'were' : 'was'} certainly there, and ${needs}`;
         why.set(r, [...(why.get(r) || []), cs]);
       }
       const short = [...why].filter(([r]) => !r.includes('certainly'));
-      if (short.length > 1) { for (const [r] of short) why.delete(r); why.set(`too few people${kinds} could have been there too, and ${needs}`, short.flatMap((x) => x[1])); }
+      if (short.length > 1) { for (const [r] of short) why.delete(r); why.set(`too few ${SETS[set][1]} could have been there too, and ${needs}`, short.flatMap((x) => x[1])); }
       return [...why].map(([r, at]) => `${N(p)} wasn’t ${places(at, B, p)}: ${r}.`).join(' ');
     }
     const home = roomsOf(B, p);
@@ -91,7 +92,7 @@ const places = (groups, B, p) => { // whole rooms first, then loose squares
         const m = G.roomM[G.room[cs[0]]], e = G.excl[cs[0]], r = rm(G.room[cs[0]]), { may, must } = tally(T, others, m, e), was = tally(B, others, m);
         const shut = was.may.filter((x) => x !== q && !may.includes(x)), pushed = must.filter((x) => x !== q && !was.must.includes(x));
         const t = may.length < k
-          ? `${shut.length && shut.length <= 3 ? `${shut.length === 1 ? `${N(shut[0])} couldn’t` : shut.length === 2 ? `neither ${N(shut[0])} nor ${N(shut[1])} could` : `none of ${or(shut.map(N))} could`} be in ROOM with ${N(p)}, which leaves ${may.length ? `only ${and(may.map(N))}` : 'nobody'}` : `${may.length ? `only ${and(may.map(N))}` : `nobody else${kind}`} could be in ROOM with ${N(p)}`}`
+          ? `${shut.length && shut.length <= 3 ? `${shut.length === 1 ? `${N(shut[0])} couldn’t` : shut.length === 2 ? `neither ${N(shut[0])} nor ${N(shut[1])} could` : `none of ${or(shut.map(N))} could`} be in ROOM with ${N(p)}, which leaves ${may.length ? `only ${and(may.map(N))}` : 'nobody'}` : `${may.length ? `only ${and(may.map(N))}` : none} could be in ROOM with ${N(p)}`}`
           : `${pushed.length ? `${and(pushed.map(N))} would have to be in ROOM, so there’d be ${and(must.map(N))} with ${N(p)}` : `${and(must.map(N))} would be in ROOM with ${N(p)}`}`;
         why.set(t, [...(why.get(t) || []), r]);
       }
@@ -103,7 +104,7 @@ const places = (groups, B, p) => { // whole rooms first, then loose squares
 
   function tallyWhy(cl, B, q, cells) {
     const m = whereMask(G, cl), set = peopleSet(G, cl.set), isIn = (c) => m[c >> 5] >> (c & 31) & 1;
-    const where = cl.room !== undefined ? `in ${rm(cl.room)}` : `${cl.act === 'on' ? 'on' : 'beside'} a ${OBJECTS[cl.obj].name}`;
+    const where = placeWords(puz, cl);
     if (cl.k === 0) return '';
     const { may } = tally(B, set, m), { must } = tally(B, set.filter((x) => x !== q), m);
     if (cells.every(isIn) && must.length >= cl.k) return `${and(must.map(N))} ${must.length > 1 ? 'were' : 'was'} certainly ${where}, and that makes ${NUM[cl.k]} already.`;
@@ -123,9 +124,9 @@ const places = (groups, B, p) => { // whole rooms first, then loose squares
 
   const countNow = (cl, B) => { // who could be there, and who has to be
     const { may, must } = tally(B, peopleSet(G, cl.set), whereMask(G, cl)), could = may.filter((x) => !must.includes(x));
-    const where = cl.room !== undefined ? `in ${rm(cl.room)}` : `${cl.act === 'on' ? 'on' : 'beside'} a ${OBJECTS[cl.obj].name}`;
+    const where = placeWords(puz, cl);
     if (may.length > 7) return ` Let’s count who could have been ${where}.`;
-    const set = peopleSet(G, cl.set), group = cl.set !== 'all' && set.length <= 6 ? ` The people in ${cl.set === 'hat' ? 'hats' : 'glasses'} are ${and(set.map(N))}.` : '';
+    const set = peopleSet(G, cl.set), group = cl.set !== 'all' && set.length <= 6 ? ` The ${SETS[cl.set][1]} are ${and(set.map(N))}.` : '';
     return `${group} ${must.length ? `${and(must.map(N))} ${must.length > 1 ? 'were' : 'was'} certainly ${where}. ` : ''}${could.length ? `${must.length ? 'Otherwise, only' : 'Only'} ${and(could.map(N))} could have been ${where}.` : 'Nobody else could have been.'}`;
   };
 
@@ -146,7 +147,7 @@ const places = (groups, B, p) => { // whole rooms first, then loose squares
   // "exactly two rows north of", "one column apart": why a line is out
   function pairWhy(cl, B, q, cells) {
     const ax = cl.axis || COMPASS[cl.d]?.[0];
-    if (!ax || cl.t === 'mid' || (cl.t === 'dir' && !cl.k)) return '';
+    if (!ax || cl.t === 'mid' || cl.t === 'beyond' || (cl.t === 'dir' && !cl.k)) return '';
     const o = q === cl.p ? cl.q : cl.p, k = cl.k || 1, sign = cl.t === 'next' ? 0 : COMPASS[cl.d][1] * (q === cl.p ? -1 : 1), theirs = linesOf(B, o, ax);
     const at = (c, x) => (x === 'row' ? Math.floor(c / G.n) : c % G.n), gone = [...new Set(cells.map((c) => at(c, ax)))].sort((x, y) => x - y), other = ax === 'row' ? 'col' : 'row';
     const off = [], none = [], clash = [];
@@ -170,7 +171,7 @@ const places = (groups, B, p) => { // whole rooms first, then loose squares
   // What a statement about two or three people boils down to.
   const fewPairs = (cl, A) => {
     const ax = cl.axis || COMPASS[cl.d]?.[0];
-    if (!ax || cl.t === 'mid' || (cl.t === 'dir' && !cl.k)) return true;
+    if (!ax || cl.t === 'mid' || cl.t === 'beyond' || (cl.t === 'dir' && !cl.k)) return true;
     let k = 0;
     for (const i of linesOf(A, cl.p, ax)) for (const j of linesOf(A, cl.q, ax)) if (cl.t === 'next' ? Math.abs(i - j) === 1 : (i - j) * COMPASS[cl.d][1] === cl.k) k++;
     return k <= 4;
@@ -185,6 +186,11 @@ const places = (groups, B, p) => { // whole rooms first, then loose squares
         if (cl.k) return `So ${N(p)}’s ${WORD[ax]} number is always ${cl.k} ${sign > 0 ? 'more' : 'less'} than ${N(q)}’s.${match((i, j) => (i - j) * sign === cl.k)}`;
         const a = linesOf(B, p, ax), b = linesOf(B, q, ax), far = sign > 0 ? Math.min(...b) : Math.max(...b), near = sign > 0 ? Math.max(...a) : Math.min(...a), back = { north: 'south', south: 'north', east: 'west', west: 'east' }[word];
         return `The furthest ${back} ${N(q)} could be is ${WORD[ax]} ${far + 1}, so ${N(p)} has to be ${word} of that. The furthest ${word} ${N(p)} could be is ${WORD[ax]} ${near + 1}, so ${N(q)} has to be ${back} of that.`;
+      }
+      case 'beyond': {
+        const [, sign, word] = COMPASS[cl.d], back = { north: 'south', south: 'north', east: 'west', west: 'east' }[word], them = peopleSet(G, cl.set).filter((x) => x !== p);
+        const end = (x) => { const l = linesOf(B, x, ax); return sign > 0 ? Math.min(...l) : Math.max(...l); }, tight = them.reduce((m, x) => ((end(x) - end(m)) * sign > 0 ? x : m)), mine = linesOf(B, p, ax), near = sign > 0 ? Math.max(...mine) : Math.min(...mine);
+        return `That means ${and(them.map(N))} ${them.length > 1 ? 'were all' : 'was'} further ${back}. The furthest ${back} ${N(tight)} could be is ${WORD[ax]} ${end(tight) + 1}, so ${N(p)} has to be ${word} of that. The furthest ${word} ${N(p)} could be is ${WORD[ax]} ${near + 1}, so ${them.length > 1 ? 'the others have' : `${N(them[0])} has`} to be ${back} of that.`.replace(them.length === 2 ? 'were all' : '\0', 'were both');
       }
       case 'next': return `So their ${WORD[ax]} numbers differ by one.${match((i, j) => Math.abs(i - j) === 1)}`;
       case 'same': { const r = roomsOf(A, p).filter((x) => roomsOf(A, q).includes(x)); return `So the room has to be one they could both be in, without sharing a row or column. That’s ${or(r.map(rm))}.`; }
@@ -212,18 +218,18 @@ const places = (groups, B, p) => { // whole rooms first, then loose squares
       }
       if (cl.t === 'company') return { title, clue: a, text: `${says} So we look at each room ${N(s)} could be in, and ask who else could be there.`, why: (q, x) => countWhy(s, cl.set, cl.k, B, q, x) };
       if (cl.t === 'someone') {
-        const what = `${cl.act === 'on' ? 'on' : 'beside'} a ${OBJECTS[cl.obj].name}`;
-        return { title, clue: a, text: `${says} So ${N(s)}’s room must be one where another person could be ${what}.`, why: (q, x) => {
-          const m = whereMask(G, cl), others = G.everyone.filter((o) => o !== s), here = (D, c, e) => tally(D, others, m.map((w, i) => w & G.roomM[G.room[c]][i]), e).may;
+        const set = cl.set || 'all', none = nobody(set), what = cl.act ? placeWords(puz, cl) : 'there', there = cl.act ? `${what} there` : 'there', another = `another ${SETS[set][0]}`;
+        return { title, clue: a, text: `${says} So ${N(s)}’s room must be one where ${another} could be${cl.act ? ` ${what}` : ''}.`, why: (q, x) => {
+          const m = whereMask(G, cl), others = peopleSet(G, set).filter((o) => o !== s), here = (D, c, e) => tally(D, others, m.map((w, i) => w & G.roomM[G.room[c]][i]), e).may;
           if (q === s) {
             const why = new Map();
-            for (const cs of byRoom(x)) { const r = here(B, cs[0]).length ? `the only people who could be ${what} there would share ${N(s)}’s row or column` : `nobody else could be ${what} there`; why.set(r, [...(why.get(r) || []), cs]); }
+            for (const cs of byRoom(x)) { const r = here(B, cs[0]).length ? `the only ${SETS[set][1]} who could be ${there} would share ${N(s)}’s row or column` : `${none} could be ${there}`; why.set(r, [...(why.get(r) || []), cs]); }
             return [...why].map(([r, at]) => `${N(s)} wasn’t ${places(at, B, s)}: ${r}.`).join(' ');
           }
           const rooms = roomsOf(B, s), can = [...new Set(rooms.flatMap((r) => here(B, cellsOf(G, B, s).find((c) => G.room[c] === r))))];
-          const lead = `${N(s)} ${rooms.length <= 3 ? `was in ${or(rooms.map(rm))}, and ` : ''}needs someone ${what}.`;
+          const lead = `${N(s)} ${rooms.length <= 3 ? `was in ${or(rooms.map(rm))}, and ` : ''}needs ${cl.set ? another : 'someone'} ${cl.act ? what : 'in the same room'}.`;
           if (can.length === 1 && can[0] === q) return `${lead} ${N(q)} is the only one who could be.`;
-          return `${lead} ${can.length <= 4 ? `That could only be ${or(can.map(N))}. ` : ''}With ${N(q)} ${few1(B, q, x)}, none of them could be there.`;
+          return `${lead} ${can.length <= 4 ? `That could only be ${or(can.map(N))}. ` : ''}With ${N(q)} ${few1(B, q, x)}, ${can.length === 1 ? `${N(can[0])} couldn’t` : can.length === 2 ? 'neither of them could' : 'none of them could'} be there.`;
         } };
       }
       return { title, clue: a, text: `${says} ${between(cl, B, A)}`, why: (q, x) => (fewPairs(cl, A) ? '' : pairWhy(cl, B, q, x)) };
@@ -244,7 +250,7 @@ const places = (groups, B, p) => { // whole rooms first, then loose squares
       if (isNote(puz, cl)) {
         const title = back ? 'Back to a scene note' : 'A note from the scene';
         if (con.cellMask) return { title, clue: a, text: `${q0} ${cellsOf(G, con.cellMask, 0).length} squares on the plan fit that.`, why: none };
-        return { title, clue: a, text: `${q0}${cl.k === 0 ? ` So we can forget those squares for ${cl.set === 'all' ? 'everyone' : cl.set === 'hat' ? 'everyone wearing a hat' : 'everyone wearing glasses'}.` : countNow(cl, B)}`, why: (q, x) => tallyWhy(cl, B, q, x), all: cl.k === 0 ? whereMask(G, cl) : null };
+        return { title, clue: a, text: `${q0}${cl.k === 0 ? ` So we can forget those squares for ${cl.set === 'all' ? 'everyone' : { hat: 'everyone wearing a hat', glasses: 'everyone wearing glasses', scarf: 'everyone wearing a scarf', beard: 'everyone with a beard', woman: 'all the women', man: 'all the men' }[cl.set]}.` : countNow(cl, B)}`, why: (q, x) => tallyWhy(cl, B, q, x), all: cl.k === 0 ? whereMask(G, cl) : null };
       }
       const s = cl.p, nth = puz.clues.filter((x) => x.p === s).length < 2 ? '' : puz.clues.findIndex((x) => x.p === s) === a ? 'first ' : 'second ', title = `${back}${N(s)}’s ${nth}statement`, says = `${N(s)} says ${q0}`;
       if (con.liar && !con.story.same(B)) { // cleared: now it's an ordinary true statement
@@ -359,6 +365,10 @@ export function explain(G, seq, start = G.start) {
       open: Object.fromEntries([...main.map(([p]) => p), ...(d.owners || [])].map((p) => [p, cellsOf(G, D, p)])), at: G.everyone.map((p) => placed.get(p) ?? null),
       owners: d.owners || null, taken, star: found[0]?.[0] ?? (taken ? 'all' : main[0][0]),
     });
+  }
+  if (G.puz.outdoor) for (const e of out) { // areas, not rooms
+    for (const k of ['title', 'text', 'after', 'also']) if (e[k]) e[k] = outside(G.puz, e[k]);
+    e.chain = e.chain?.map((t) => outside(G.puz, t)); e.notes = e.notes.map((t) => outside(G.puz, t)); e.points = e.points.map(([p, t]) => [p, outside(G.puz, t)]);
   }
   return out;
 }

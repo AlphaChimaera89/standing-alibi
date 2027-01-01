@@ -1,5 +1,7 @@
 // All artwork is drawn here as SVG: shaded, textured illustrations with the
 // light coming from the top left. Nothing is loaded from elsewhere.
+import { outart } from './outart.js';
+
 const grad = (id, stops, dir = 'x1="0" y1="0" x2="1" y2="1"') => `<linearGradient id="${id}" ${dir}>${stops.map(([o, c]) => `<stop offset="${o}" stop-color="${c}"/>`).join('')}</linearGradient>`;
 const ball = (id, stops, at = 'cx=".35" cy=".3" r=".8"') => `<radialGradient id="${id}" ${at}>${stops.map(([o, c, a = 1]) => `<stop offset="${o}" stop-color="${c}" stop-opacity="${a}"/>`).join('')}</radialGradient>`;
 const DOWN = 'x1="0" y1="0" x2="0" y2="1"', ACROSS = 'x1="0" y1="0" x2="1" y2="0"';
@@ -56,9 +58,12 @@ const TEXTURE = {
   carpet: (c) => `<rect width="50" height="50" fill="${c}"/><path d="M25 3C35 13 35 15 47 25C35 35 35 37 25 47C15 37 15 35 3 25C15 15 15 13 25 3Z" fill="#fff" opacity=".17" stroke="${INK}" stroke-opacity=".3" stroke-width="1.300"/><path d="M25 14C31 20 31 20 36 25C31 30 31 30 25 36C19 30 19 30 14 25C19 20 19 20 25 14Z" fill="${INK}" opacity=".15"/><circle cx="25" cy="25" r="3" fill="#fff" opacity=".55"/><path d="M0 6Q6 6 6 0M44 0Q44 6 50 6M0 44Q6 44 6 50M44 50Q44 44 50 44" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="1.500"/><path d="M0 2.500H50M0 7.500H50M0 12.500H50M0 17.500H50M0 22.500H50M0 27.500H50M0 32.500H50M0 37.500H50M0 42.500H50M0 47.500H50" stroke="${INK}" stroke-opacity=".05" stroke-width="2"/>`,
   parquet: (c) => `<rect width="100" height="100" fill="${c}"/><path d="M0 0H50V50H0ZM50 50H100V100H50Z" fill="${INK}" opacity=".09"/><path d="M0 12.500H50M0 25H50M0 37.500H50M62.500 0V50M75 0V50M87.500 0V50M50 62.500H100M50 75H100M50 87.500H100M12.500 50V100M25 50V100M37.500 50V100M0 0H100M0 50H100M0 0V100M50 0V100" stroke="${INK}" stroke-opacity=".3" stroke-width="1.400"/><path d="M4 6H30M14 19H44M6 31H34M68 8V36M81 14V44M56 68H88M58 81H92M18 58V90M31 62V94" stroke="${INK}" stroke-opacity=".12" stroke-width="1.200"/>`,
 };
+const OUT = outart({ grad, ball, DOWN, ACROSS, sh, ln, leaf });
+Object.assign(ART, OUT.ART); Object.assign(TEXTURE, OUT.TEXTURE);
+export const EDGE = OUT.EDGE;
 // Shared paint and objects, put on the page once.
-export const studio = () => `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>${PAINT}${Object.entries(ART).map(([k, v]) => `<symbol id="o-${k}" viewBox="0 0 100 100" overflow="visible">${v}</symbol>`).join('')}</defs></svg>`;
-export const floorDefs = (floors, id = 'f') => `<defs>${floors.map((kind, i) => `<pattern id="${id}-${i}" width="${/boards|stone/.test(kind) ? 200 : kind === 'carpet' ? 50 : 100}" height="${kind === 'carpet' ? 50 : 100}" patternUnits="userSpaceOnUse">${TEXTURE[kind](FLOORS[i])}</pattern>`).join('')}</defs>`;
+export const studio = () => `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>${PAINT}${OUT.PAINT}${Object.entries(ART).map(([k, v]) => `<symbol id="o-${k}" viewBox="0 0 100 100" overflow="visible">${v}</symbol>`).join('')}</defs></svg>`;
+export const floorDefs = (floors, id = 'f', tints = FLOORS) => `<defs>${floors.map((kind, i) => `<pattern id="${id}-${i}" width="${kind === 'carpet' ? 50 : /tile|parquet|cobble/.test(kind) ? 100 : 200}" height="${kind === 'carpet' ? 50 : 100}" patternUnits="userSpaceOnUse">${TEXTURE[kind](tints[i])}</pattern>`).join('')}</defs>`;
 
 // ---------- portraits ----------
 // skin, hair, cut, coat, collar, hat, beard, age (0-2)
@@ -110,10 +115,11 @@ const HAT = {
   beret: '<path d="M22 31C14 14 48 7 68 13C84 18 82 30 75 33C60 27 38 28 22 31Z" fill="#8c2f35" stroke="#45120f" stroke-width="1.200"/><path d="M48 11L49 5" stroke="#45120f" stroke-width="3" stroke-linecap="round"/><path d="M28 23Q42 13 60 15" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="2.400" stroke-linecap="round"/>',
   felt: '<path d="M32 28C30 12 40 9 50 14C60 9 70 12 68 28Z" fill="#4d6148" stroke="#202b1d" stroke-width="1.200"/>' + BRIM(31, 30, '#42543d') + '<path d="M32 24Q50 30 68 24V28.500Q50 34 32 28.500Z" fill="#25301f"/><path d="M66 26L74 12L71 27Z" fill="#c98a4b" stroke="#5b3213"/>',
 };
+Object.assign(LOOK, OUT.LOOK); Object.assign(HAT, OUT.HAT);
 let uid = 0;
 // A 100x100 bust, meant to be clipped to a circle.
 export function face(p) {
-  const [sk, hr, cut, coat, collar, hat, beard, age] = LOOK[p.id], s = S[sk], h = H[hr], [back, front, shine] = CUT[cut], k = 'q' + uid++, fem = !beard && ['bob', 'long', 'waves', 'bun', 'plaits'].includes(cut) || p.id === 'imogen', eye = { deep: '#2a1710', brown: '#3b2115', tan: '#4a2c17' }[sk] || (hr === 'blond' || hr === 'red' ? '#4d7b86' : '#5b4428');
+  const [sk, hr, cut, coat, collar, hat, beard, age] = LOOK[p.id], s = S[sk], h = H[hr], [back, front, shine] = CUT[cut], k = 'q' + uid++, fem = p.woman ?? (!beard && ['bob', 'long', 'waves', 'bun', 'plaits'].includes(cut) || p.id === 'imogen'), eye = { deep: '#2a1710', brown: '#3b2115', tan: '#4a2c17' }[sk] || (hr === 'blond' || hr === 'red' ? '#4d7b86' : '#5b4428');
   const B = {
     full: `<path d="M30.500 48C30 78 42 83 50 83C58 83 70 78 69.500 48C66 58 62 60 58 59Q50 55 42 59C38 60 34 58 30.500 48Z" fill="${h[0]}" ${ln(0.900)}/><path d="M36 64Q40 76 48 79M64 64Q60 76 52 79M50 70V80" fill="none" stroke="${h[1]}" stroke-width="1.300" stroke-opacity=".8"/><path d="M45 66.500Q50 69 55 66.500Q50 71 45 66.500Z" fill="#a3574b"/>`,
     tash: `<path d="M50 60.500C45 57 38 60 34.500 65C41 66.500 47 65.500 50 62.500C53 65.500 59 66.500 65.500 65C62 60 55 57 50 60.500Z" fill="${h[0]}" ${ln(0.800)}/><path d="M39 63Q44 60.500 48 62M61 63Q56 60.500 52 62" fill="none" stroke="${h[1]}"/>`,

@@ -1,6 +1,7 @@
 // Builds new cases: a floor plan, a true arrangement, then a hill-climb over
 // possible statements until the solver's own working matches the tier.
-import { compile, solve, size, cellTest, holds, OBJECTS } from './engine.js';
+import { compile, solve, size, cellTest, holds, canStand, OBJECTS } from './engine.js';
+import { outdoorScene, PLACES } from './outdoors.js';
 import { SUSPECTS, VICTIMS, THEMES, ROOMS } from './world.js';
 
 export function rng(seed) { // mulberry32
@@ -74,21 +75,35 @@ export function scene(R, tier, themeId, n) {
 
 // Every statement each suspect could make, grouped by type.
 function pools(puz, G) {
-  const n = G.n, V = G.V, sol = puz.solution;
+  const n = G.n, V = G.V, sol = puz.solution, out = puz.outdoor, stand = (o) => o[0] !== '@' && canStand(puz, o);
   const objs = Object.keys(puz.objects), rooms = puz.roomNames.map((_, i) => i), far = n > 8 ? 5 : 3;
   const honest = compile({ ...puz, clues: [], liar: false }, G), truth = (cl) => holds(G, honest.make(cl), sol);
-  const out = [];
+  // Out of doors: whole families of things, and more ways of describing people.
+  const families = out ? ['animal', 'vehicle', 'tree'].filter((g) => objs.filter((o) => OBJECTS[o].group === g).length > 1).map((g) => '@' + g) : [];
+  const sorts = ['hat', 'glasses', ...(out ? ['scarf', 'beard', 'woman', 'man'] : [])];
+  const all = [];
   for (let p = 0; p < V; p++) {
     const L = [], others = G.everyone.filter((q) => q !== p), liar = puz.liar && p === puz.culprit;
     for (const r of rooms) { L.push({ t: 'in', room: r }, { t: 'notin', room: r }); for (const s of rooms) if (s > r) L.push({ t: 'either', rooms: [r, s] }); }
-    for (const o of objs) {
-      const t = OBJECTS[o].stand ? 'on' : 'by';
+    for (const o of [...objs, ...families]) {
+      const t = stand(o) ? 'on' : 'by';
       L.push({ t, obj: o }, { t: 'someone', act: t, obj: o });
       for (const r of rooms) L.push({ t, obj: o, room: r });
-      for (const o2 of objs) if (!OBJECTS[o].stand && !OBJECTS[o2].stand && o < o2) L.push({ t: 'both', objs: [o, o2] });
+      for (const o2 of objs) if (o[0] !== '@' && !stand(o) && !stand(o2) && o < o2) L.push({ t: 'both', objs: [o, o2] });
     }
     for (let i = 0; i < n; i++) L.push({ t: 'row', i }, { t: 'col', i });
-    L.push({ t: 'bare' }, { t: 'corner' }, { t: 'edge' });
+    L.push({ t: 'bare' }, ...(out ? [] : [{ t: 'corner' }]), { t: 'edge' });
+    if (out) {
+      if (puz.wade) { L.push({ t: 'by', obj: 'water' }); for (const r of rooms) L.push({ t: 'by', obj: 'water', room: r }); }
+      for (const o of [...objs.filter((x) => !stand(x) && puz.objects[x].length <= n / 2), ...families]) L.push({ t: 'inline', axis: 'row', obj: o }, { t: 'inline', axis: 'col', obj: o });
+      for (const set of sorts) {
+        const them = others.filter((q) => puz.people[q][set]);
+        if (!them.length) continue;
+        L.push({ t: 'someone', set });
+        for (const o of [...objs, ...families]) L.push({ t: 'someone', set, act: stand(o) ? 'on' : 'by', obj: o });
+        if (them.length > 1) for (const d of 'NSWE') L.push({ t: 'beyond', d, set });
+      }
+    }
     for (const q of others) {
       for (const d of 'NSWE') for (let k = 0; k <= far; k++) L.push({ t: 'dir', d, k, q });
       if (q !== V) L.push({ t: 'same', q }, { t: 'diff', q });
@@ -96,7 +111,7 @@ function pools(puz, G) {
       L.push({ t: 'next', q, axis: 'row' }, { t: 'next', q, axis: 'col' });
       for (const r of others) if (r > q) L.push({ t: 'mid', q, r, axis: 'row' }, { t: 'mid', q, r, axis: 'col' });
     }
-    for (let k = 0; k <= 3; k++) { L.push({ t: 'company', set: 'all', k }); if (k < 3) L.push({ t: 'company', set: 'hat', k }, { t: 'company', set: 'glasses', k }); }
+    for (let k = 0; k <= 3; k++) { L.push({ t: 'company', set: 'all', k }); if (k < 3) for (const set of sorts) if (set === 'hat' || set === 'glasses' || others.some((q) => puz.people[q][set])) L.push({ t: 'company', set, k }); }
     const by = {};
     for (const c of L) {
       const cl = { ...c, p };
@@ -105,25 +120,26 @@ function pools(puz, G) {
       if (ct) { const s = G.open.filter(ct).length; if (s < 2 || s > G.open.length * 0.8 || (liar && s < 3)) continue; }
       (by[cl.t] ??= []).push(cl);
     }
-    out.push(by);
+    all.push(by);
   }
   const notes = {};
-  for (const set of ['all', 'hat', 'glasses']) for (let k = 0; k <= 3; k++) {
+  for (const set of ['all', ...sorts]) for (let k = 0; k <= 3; k++) {
     const add = (c) => { const cl = { t: 'tally', set, k, ...c }; if (truth(cl)) (notes[k ? set : 'none'] ??= []).push(cl); };
     for (const r of rooms) add({ room: r });
-    for (const o of objs) { const act = OBJECTS[o].stand ? 'on' : 'by'; if (puz.objects[o].length > 1) add({ act, obj: o }); }
+    if (set.length && sorts.indexOf(set) > 1 && !puz.people.some((p) => p[set])) continue;
+    for (const o of [...objs, ...families]) { const act = stand(o) ? 'on' : 'by'; if (o[0] === '@' || puz.objects[o].length > 1) add({ act, obj: o }); }
   }
   // where the victim was found, for the perjury tier
-  const found = [{ t: 'corner' }, { t: 'edge' }];
-  for (const o of objs) found.push({ t: OBJECTS[o].stand ? 'on' : 'by', obj: o });
+  const found = [...(out ? [] : [{ t: 'corner' }]), { t: 'edge' }];
+  for (const o of objs) found.push({ t: stand(o) ? 'on' : 'by', obj: o });
   for (const r of rooms) for (const q of rooms) if (q > r) found.push({ t: 'either', rooms: [r, q] });
-  return { by: out, notes, body: found.map((c) => ({ ...c, p: V })).filter(truth) };
+  return { by: all, notes, body: found.map((c) => ({ ...c, p: V })).filter(truth) };
 }
 
-const WEIGHT = { in: 1, notin: 1, either: 2, by: 3, both: 2, on: 2, row: 1, col: 1, bare: 1, corner: 2, edge: 1, dir: 6, same: 3, diff: 1, diag: 3, next: 3, mid: 3, company: 5, someone: 4 };
+const WEIGHT = { in: 1, notin: 1, either: 2, by: 3, both: 2, on: 2, row: 1, col: 1, bare: 1, corner: 2, edge: 1, dir: 6, same: 3, diff: 1, diag: 3, next: 3, mid: 3, company: 5, someone: 4, inline: 2, beyond: 4 };
 const DIRECT = new Set(['in', 'row', 'col']);
 export const family = (c) => (c.t === 'dir' ? (c.k ? 'dirk' : 'dir') : c.t === 'company' ? 'company' : c.t);
-const isCell = (c) => ['in', 'notin', 'either', 'by', 'both', 'on', 'row', 'col', 'bare', 'corner', 'edge'].includes(c.t);
+const isCell = (c) => ['in', 'notin', 'either', 'by', 'both', 'on', 'row', 'col', 'bare', 'corner', 'edge', 'inline'].includes(c.t);
 
 function pickFrom(R, by, easy) {
   const ts = Object.keys(by);
@@ -150,6 +166,10 @@ function rate(puz, G0, tier) {
   q -= 14 * Math.max(0, puz.clues.filter((c) => DIRECT.has(c.t) && c.p !== G.V).length - tier.direct);
   const cells = puz.clues.filter((c) => isCell(c) && c.p !== G.V).length; // solo statements vs. ones about others
   q -= 8 * Math.max(0, cells - Math.ceil(n * 0.45));
+  if (puz.outdoor) { // show off what's new: people, animals, vehicles and water
+    const fresh = [puz.clues.some((c) => c.set === 'woman' || c.set === 'man'), puz.clues.some((c) => /^@|water/.test(c.obj || '')), puz.clues.some((c) => c.t === 'beyond' || c.t === 'inline'), puz.clues.some((c) => c.set === 'scarf' || c.set === 'beard'), puz.clues.some((c) => OBJECTS[c.obj]?.group)];
+    q += 5 * fresh.filter(Boolean).length;
+  }
   // every statement has to matter
   const used = new Set();
   for (const [, m] of s.path) { if (m[0] === 'clue') used.add(m[1]); if (m[0] === 'suppose') { for (const k of m[3]) if (k[0] === 'clue') used.add(k[1]); } }
@@ -161,7 +181,7 @@ function rate(puz, G0, tier) {
 export function makeCase(seed, tier, themeId, { side, tries, debug } = {}) {
   const n = side || tier.sizes[seed % tier.sizes.length];
   tries ??= tier.liar ? 1100 : 200 + n * 25;
-  const R = rng(seed), puz = scene(R, tier, themeId, n), G = compile(puz), pool = pools(puz, G), V = n - 1, easy = tier.id === 1;
+  const R = rng(seed), puz = PLACES[themeId] ? outdoorScene(R, tier, themeId, n, { floorPlan, OBJECTS, ROOMS }) : scene(R, tier, themeId, n), G = compile(puz), pool = pools(puz, G), V = n - 1, easy = tier.id === 1;
   if (pool.by.some((b) => !Object.keys(b).length)) return null;
   const noteKinds = Object.keys(pool.notes);
   // slots: one statement each, then second statements, then scene notes

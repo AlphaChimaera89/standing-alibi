@@ -1,24 +1,26 @@
 // Packs the whole game into one HTML file that works offline: dist/standing-alibi.html
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 const root = new URL('../', import.meta.url), read = (f) => readFileSync(new URL(f, root), 'utf8');
-const strip = (s) => s.replace(/^import .*?;$/gm, '').replace(/^export default /m, 'const cases = ').replace(/^export /gm, '');
+const strip = (s) => s.replace(/^import .*?;( \/\/.*)?$/gm, '').replace(/^export default /m, 'const cases = ').replace(/^export /gm, '');
 const wrap = (f, names) => `const { ${names} } = (() => {\n${strip(read(f))}\nreturn { ${names} };\n})();`;
 const worker = [
-  wrap('src/engine.js', 'compile, solve, size, cellTest, holds, OBJECTS'),
-  wrap('src/world.js', 'THEMES, TIERS, SUSPECTS, VICTIMS, ROOMS'),
+  wrap('src/engine.js', 'compile, solve, size, cellTest, holds, canStand, OBJECTS'),
+  wrap('src/world.js', 'CAST, THEMES, TIERS, SUSPECTS, VICTIMS, ROOMS'),
+  wrap('src/outdoors.js', 'PLACES, outdoorScene'),
   wrap('src/generate.js', 'makeCase'),
   strip(read('src/worker.js')),
 ].join('\n');
 const js = [
   `globalThis.WORKER_CODE = ${JSON.stringify(worker).replaceAll('</', '<\\/')};`,
-  wrap('data/cases.js', 'cases'),
-  `const guides = (() => {\n${read('data/guides.js').replace('export default', 'return')}\n})();`,
-  wrap('src/engine.js', 'compile, clueText, isNote, holds, solve, OBJECTS, cellTest, size, apply, broken, place, cellsOf, lineBits, meets, inside, whereMask, peopleSet, roomName, movesFor'),
+  ...[['originals', 'cases'], ['originalGuides', 'guides'], ['outdoors', 'cases-outdoor'], ['outdoorGuides', 'guides-outdoor']].map(([name, f]) => `const ${name} = (() => {\n${read(`data/${f}.js`).replace('export default', 'return')}\n})();`),
+  wrap('src/engine.js', 'compile, clueText, isNote, holds, solve, OBJECTS, cellTest, size, apply, broken, place, cellsOf, lineBits, meets, inside, whereMask, peopleSet, roomName, movesFor, placeWords, outside, canStand, SETS'),
   wrap('src/guide.js', 'plan, expand, nextPerson'),
   wrap('src/explain.js', 'explain'),
   wrap('src/world.js', 'CAST, THEMES, TIERS, SUSPECTS, VICTIMS, ROOMS'),
+  wrap('src/outdoors.js', 'PLACES, EVERYBODY, outdoorScene'),
   wrap('src/generate.js', 'makeCase'),
-  wrap('src/art.js', 'ART, FLOORS, studio, floorDefs, face'),
+  wrap('src/outart.js', 'outart'),
+  wrap('src/art.js', 'FLOORS, EDGE, studio, floorDefs, face'),
   strip(read('src/app.js')).replace("new Worker(new URL('./worker.js', import.meta.url), { type: 'module' })", 'null'),
 ].join('\n');
 const css = read('src/style.css').replace(/url\('\.\.\/(assets\/[^']+)'\)/g, (_, f) => `url(data:font/woff2;base64,${readFileSync(new URL(f, root)).toString('base64')})`);

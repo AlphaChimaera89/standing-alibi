@@ -4,10 +4,13 @@
 
 ![A floor plan with suspects placed on it](assets/preview.png)
 
+![An outdoor map with hedges, water and animals](assets/preview-outdoor.png)
+
 A deduction game about who stood where. Everyone says where they were. Place them all on the floor plan, and find out who was in the room with the victim.
 
-- 40 cases across five levels, from 5×5 to 12×12, set in eight places
-- New cases on demand, each with its own shareable link
+- 80 cases across five levels, from 5×5 to 12×12: 40 indoors, and 40 outdoors on farms, beaches, a wildlife reserve and more
+- Clues about places, furniture, animals, vehicles, plants and water, and about the people themselves: men and women, hats, glasses, scarves and beards
+- New cases on demand, indoors or out, each with its own shareable link
 - Hints that explain the next step instead of just giving it away
 - An illustrated, step-by-step explanation after every solved case
 - Remembers what you've solved and your best times, and lets you replay any case
@@ -37,8 +40,10 @@ Crossing a square off clears the pencil marks in it. Placing someone clears the 
 2. People can stand on empty floor, rugs, chairs and bunks. Everything else is solid.
 3. "Beside" means directly next to something, not diagonally.
 4. "Beside" and "next to" never reach through a wall, and that includes "diagonally next to".
-5. The victim was found in a room with exactly one other person. That person did it.
-6. All statements are true, except in Perjury cases, where the culprit's is false.
+5. Outdoors, areas take the place of rooms, and hedges, fences, ropes and stone walls separate them. People can also stand on benches, deckchairs and picnic blankets, and in flower beds and rowboats. Animals, plants and vehicles are solid.
+6. Water differs from case to case. Shallow water can be stood in, deep water can't, and each case says which it has.
+7. The victim was found in a room or area with exactly one other person. That person did it.
+8. All statements are true, except in Perjury cases, where the culprit's is false.
 
 Suspects are named A, B, C and so on in order. The victim's name always starts with V.
 
@@ -56,20 +61,34 @@ Suspects are named A, B, C and so on in order. The victim's name always starts w
 
 The generator also rejects cases where any statement is unnecessary, and limits how many statements pin someone down directly.
 
-If a level feels wrong, change its entry in `TIERS` in `src/world.js`, then run `npm run cases` to rebuild (allow about 20 minutes) and `npm test` (about five).
+If a level feels wrong, change its entry in `TIERS` in `src/world.js`, then run `npm run outdoor` to rebuild the outdoor cases (allow about 25 minutes) and `npm test` (about 15). `npm run cases` rebuilds the original 40, which are meant to stay as they are.
+
+## Original and new cases
+
+| | Original 40 | New 40 |
+| --- | --- | --- |
+| Setting | Indoors | Outdoors |
+| Cases | `data/cases.js` | `data/cases-outdoor.js` |
+| Saved explanations | `data/guides.js` | `data/guides-outdoor.js` |
+| Case numbers | `1-1` to `5-8` | `o1-1` to `o5-8`, each marked `"set": "outdoors"` |
+| Places and cast | `src/world.js` | `src/outdoors.js` |
+| Titles and openings | `tools/stories.mjs` | `tools/stories-outdoor.mjs` |
+| Builder | `tools/build-cases.mjs` | `tools/build-outdoor.mjs` |
+
+The two sets never share a file, so the new cases can be changed or rebuilt on their own. `npm test` fails if any of the original 40 changes.
 
 ## Files
 
 | Path | What it does |
 | --- | --- |
 | `src/engine.js` | Solver, and wording of statements |
-| `src/guide.js`, `data/guides.js` | Plans the clearest order for an explanation, and the saved plan for each case |
+| `src/guide.js`, `data/guides.js`, `data/guides-outdoor.js` | Plans the clearest order for an explanation, and the saved plan for each case |
 | `src/explain.js` | Puts those plans into plain English, for hints and full solutions |
 | `src/generate.js`, `src/worker.js` | Floor plans and the search for good sets of statements |
-| `src/world.js` | Cast, settings and levels |
-| `src/art.js` | All the artwork, as SVG |
+| `src/world.js`, `src/outdoors.js` | Cast, settings and levels |
+| `src/art.js`, `src/outart.js` | All the artwork, as SVG |
 | `src/app.js`, `src/style.css` | The game itself |
-| `data/cases.js` | The 40 cases |
+| `data/cases.js`, `data/cases-outdoor.js` | The original 40 cases, and the 40 outdoor ones |
 | `tools/` | Case builder, titles and the single-file bundler |
 | `tests/` | A separate brute-force check that every case has exactly one answer |
 

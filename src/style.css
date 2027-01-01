@@ -54,6 +54,25 @@ button:disabled { opacity: .42; cursor: default; }
 .window:hover .pane { background: linear-gradient(135deg, #5d73bd, #2c3a78); } .window.lit:hover .pane { background: radial-gradient(#fff, #ffdc80 60%, #f0ab3c); }
 .name { display: block; font-size: 14px; font-weight: 600; line-height: 1.15; margin-top: 13px; color: #fff; text-shadow: 0 1px 3px #3a130b, 0 0 5px #3a130b; text-wrap: balance; }
 
+
+/* the outdoor cases: a garden below the building, easiest first */
+body:has(.home) { overflow-x: clip; }
+.grounds { grid-column: 1 / -1; margin: calc(-1 * clamp(28px, 5vw, 80px)) calc(50% - 50vw) 0; padding: 74px max(18px, calc(50vw - 610px)) 56px; position: relative; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='46'%3E%3Cpath d='M0 46V20Q10 4 26 14Q38 0 54 12Q70 2 84 14Q98 2 114 12Q130 0 142 14Q154 6 160 20V46Z' fill='%23193f26'/%3E%3Cpath d='M0 46V28Q12 12 28 22Q42 8 56 20Q72 10 86 22Q100 10 116 20Q132 8 144 22Q154 14 160 28V46Z' fill='%232f6a3a'/%3E%3Cg fill='none' stroke='%237db761' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M14 27q5 -5 10 -1M44 22q5 -5 10 -1M74 27q5 -5 10 -1M104 23q5 -5 10 -1M134 26q5 -5 10 -1M28 38q5 -5 10 -1M62 36q5 -5 10 -1M92 38q5 -5 10 -1M122 37q5 -5 10 -1'/%3E%3C/g%3E%3C/svg%3E") repeat-x top / 160px 46px, linear-gradient(transparent 30px, #2c5f38 30px, #1f4a30 60%, #15362a); }
+.turf { max-width: 62ch; } h2.turf { font-size: clamp(28px, 3.4vw, 42px); line-height: 1.05; margin-bottom: 10px; } p.turf { font-size: 18px; margin-bottom: 26px; }
+.bed { margin-top: 26px; } .sign h3 { font: 400 18px 'Bowlby One', Impact, sans-serif; color: #f6d88c; }
+.bed .sign { display: inline-flex; background: #5b3a22; border-color: #2f1c0e; box-shadow: inset 0 2px 0 #8a5c38, 0 3px 5px rgb(0 0 0 / .35); margin-bottom: 14px; }
+.bed ol { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 16px clamp(8px, 1.2vw, 18px); }
+.plot { display: block; text-decoration: none; text-align: center; border-radius: 4px; }
+.map { display: block; background: #f7ecd0; border: 4px solid #7d4f2c; border-radius: 5px; padding: 3px; box-shadow: 0 4px 6px rgb(0 0 0 / .4); }
+.map svg { display: block; width: 100%; filter: saturate(.6) brightness(.78); transition: filter .2s; }
+.plot:hover .map svg, .plot.ajar .map svg { filter: saturate(.85) brightness(.95); }
+.plot.ajar .map { border-color: var(--lamp); }
+.plot.lit .map { border-color: #f6d88c; box-shadow: 0 0 20px 3px rgb(255 225 130 / .6); } .plot.lit .map svg { filter: none; }
+.plot .name { text-shadow: 0 1px 3px #0d2417; }
+.fresh div + div { margin-top: 10px; } .fresh label { min-width: 58px; }
+.waterline { display: flex; align-items: center; gap: 10px; margin-top: 12px; padding: 6px 14px 6px 8px; border-radius: 6px; background: #d3eef0; border: 2px solid #4b9ba0; max-width: max-content; }
+.waterline.deep { background: #d3e3f3; border-color: #3a7fae; } .waterline svg { width: 40px; flex: none; }
+
 .state { display: inline-block; margin-top: 3px; padding: 1px 7px; border-radius: 9px; background: #1b2550; color: #ffdf8e; font-size: 13px; font-weight: 600; }
 .made { margin-top: 26px; } .made h2 { font-size: 20px; margin-bottom: 6px; } .made ul { max-height: 130px; overflow: auto; } .made li { padding: 2px 0; }
 .saved { margin-top: 8px; }
@@ -154,6 +173,7 @@ dialog > p { margin-bottom: 12px; }
   .strip p { min-height: 2.9em; margin-top: 6px; }
   .building { display: flex; flex-direction: column-reverse; } .roof { order: 9; }
   .storey ol { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .bed ol { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 @media (max-width: 720px) { .walk > li { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 560px) {

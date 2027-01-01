@@ -38,7 +38,7 @@ function effort(G, m) {
     case 'clue': {
       const c = G.cons[m[1]], t = c.clue?.t, lie = c.liar ? 1.2 : 0;
       if (ofOne(G, m)) return 1 + lie;
-      return (['dir', 'next', 'diag', 'same', 'diff'].includes(t) ? 1.6 : t === 'mid' ? 2 : c.clue?.k === 0 && t === 'tally' ? 1.4 : 2.6) + lie;
+      return (['dir', 'next', 'diag', 'same', 'diff'].includes(t) ? 1.6 : t === 'mid' || t === 'beyond' ? 2 : c.clue?.k === 0 && t === 'tally' ? 1.4 : 2.6) + lie;
     }
     case 'hidden': return [0, 1.7, 3.8, 5.5][m[1].length];
     case 'naked': return [0, 0.5, 3.2, 5][m[1].length];

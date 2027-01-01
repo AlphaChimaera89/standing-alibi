@@ -9,6 +9,7 @@
     "test": "node --test",
     "cases": "node tools/build-cases.mjs && npm run guides",
     "guides": "node tools/build-guides.mjs",
+    "outdoor": "for t in 1 2 3 4 5; do node tools/build-outdoor.mjs make $t; done && node tools/build-outdoor.mjs pick && node tools/build-guides.mjs 300 outdoor",
     "bundle": "node tools/bundle.mjs"
   }
 }
