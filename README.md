@@ -63,7 +63,8 @@ If a level feels wrong, change its entry in `TIERS` in `src/world.js`, then run 
 | Path | What it does |
 | --- | --- |
 | `src/engine.js` | Solver, and wording of statements |
-| `src/explain.js` | Plain-English explanations for hints and full solutions |
+| `src/guide.js`, `data/guides.js` | Plans the clearest order for an explanation, and the saved plan for each case |
+| `src/explain.js` | Puts those plans into plain English, for hints and full solutions |
 | `src/generate.js`, `src/worker.js` | Floor plans and the search for good sets of statements |
 | `src/world.js` | Cast, settings and levels |
 | `src/art.js` | All the artwork, as SVG |

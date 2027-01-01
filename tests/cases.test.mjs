@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import cases from '../data/cases.js';
 import { compile, solve } from '../src/engine.js';
 import { explain } from '../src/explain.js';
+import { expand, nextPerson } from '../src/guide.js';
+import guides from '../data/guides.js';
 import { TIERS, THEMES } from '../src/world.js';
 
 const STAND = ['chair', 'rug', 'bunk'];
@@ -142,12 +144,58 @@ for (const c of cases) test(`${c.id} ${c.title}: exactly one answer, reachable w
   const t = TIERS[c.tier - 1], G = compile(c), s = solve(G, t);
   assert.ok(s.ok);
   assert.ok(s.score >= t.min);
-  const steps = explain(G, s.path, G.start, true), found = new Map(steps.flatMap((e) => e.found));
+  const steps = explain(G, expand(G, guides[c.id]).seq), found = new Map(steps.flatMap((e) => e.found));
   assert.equal(found.size, c.n); // the explanation places everyone
   for (const e of steps) {
-    assert.ok(e.title && e.text && e.points.length);
-    for (const t of [e.text, e.chain || '', e.after || '', ...e.points.map((x) => x[1])].flat()) assert.doesNotMatch(t, /undefined|NaN|  |\bno squares|only  |: and/);
+    assert.ok(e.title && e.text && (e.points.length || e.taken));
+    for (const t of [e.text, e.chain || '', e.after || '', ...e.notes, e.also, ...e.points.map((x) => x[1])].flat()) assert.doesNotMatch(t, /undefined|NaN|ROOM|  |leaves (0|no) possible|only  |: and/);
     for (const [p, cells] of e.cut) assert.ok(!cells.includes(c.solution[p])); // never rules out the truth
   }
   c.solution.forEach((cell, p) => { if (found.has(p)) assert.equal(found.get(p), cell); });
+});
+
+// The explanations have to be honest as well as correct. Replays the steps with
+// nothing but what a reader has been told, and checks every square they offer.
+function readAlong(c, steps, placed) {
+  const n = c.n, V = n - 1, col = (x) => x % n, row = (x) => Math.floor(x / n), gone = { row: new Map(), col: new Map() };
+  const thing = {}; for (const k in c.objects) for (const x of c.objects[k]) thing[x] = k;
+  const room = (x) => c.rooms[row(x)].charCodeAt(col(x)) - 97, last = {};
+  const own = { in: (x, k) => room(x) === k.room, notin: (x, k) => room(x) !== k.room, either: (x, k) => k.rooms.includes(room(x)), row: (x, k) => row(x) === k.i, col: (x, k) => col(x) === k.i, on: (x, k) => thing[x] === k.obj && (k.room === undefined || room(x) === k.room) };
+  const settle = (p, cells) => { // whoever can only be in one line owns it
+    if (new Set(cells.map(row)).size === 1) gone.row.set(row(cells[0]), p);
+    if (new Set(cells.map(col)).size === 1) gone.col.set(col(cells[0]), p);
+  };
+  placed.forEach((x, p) => { if (x !== null) settle(p, [x]); });
+  for (const e of steps) {
+    for (const [p, cells] of Object.entries(e.open)) {
+      for (const x of cells) {
+        for (const [kind, f] of [['row', row], ['col', col]]) {
+          const o = gone[kind].get(f(x));
+          assert.ok(o === undefined || o === +p, `${c.title}, “${e.title}”: offers ${c.people[p].name} ${kind} ${f(x) + 1}, which ${c.people[o]?.name} has`);
+        }
+        if (!c.liar) for (const k of c.clues) if (k.p === +p && own[k.t]) assert.ok(own[k.t](x, k), `${c.title}, “${e.title}”: offers ${c.people[p].name} a square their own statement rules out`);
+      }
+      if (last[p]) assert.ok(cells.every((x) => last[p].includes(x)), `${c.title}: ${c.people[p].name} regains a square`);
+      last[p] = cells;
+    }
+    for (const [p, cells] of Object.entries(e.open)) settle(+p, cells);
+  }
+}
+test('full explanations never offer a square somebody else has taken', () => {
+  for (const c of cases) readAlong(c, explain(compile(c), expand(compile(c), guides[c.id]).seq), c.solution.map(() => null));
+});
+test('hints are right, and honest, from many positions', () => {
+  let s = 7; const rnd = () => { s = (s * 48271) % 2147483647; return s / 2147483647; };
+  for (const c of cases) for (let t = 0; t < 4; t++) {
+    const G = compile(c), at = c.solution.map((x) => (rnd() < t * 0.17 ? x : null));
+    while (at.includes(null)) {
+      const h = nextPerson(G, at, TIERS[c.tier - 1]);
+      assert.ok(h, `${c.title}: no hint`);
+      assert.equal(h.cell, c.solution[h.person]);
+      const steps = explain(G, h.seq, h.start);
+      if (steps.length) assert.ok(steps.at(-1).open[h.person]?.length === 1, `${c.title}: hint ends before placing ${c.people[h.person].name}`);
+      readAlong(c, steps, at);
+      at[h.person] = h.cell;
+    }
+  }
 });

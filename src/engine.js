@@ -304,12 +304,13 @@ export function apply(G, D, mv) {
     if (con.cellMask) cutMask(G, D, con.who[0], con.cellMask, cut, true);
     else {
       const drop = dropBuf.fill(0);
+      const who = b || con.who; // b: look at these people only
       if (con.trim) con.trim(D, drop);
-      else for (const q of con.who) for (let w = 0; w < W; w++) for (let x = D[q * W + w]; x; x &= x - 1) {
+      else for (const q of who) for (let w = 0; w < W; w++) for (let x = D[q * W + w]; x; x &= x - 1) {
         place(G, D, q, w * 32 + 31 - Math.clz32(x & -x), tmp);
         if (!con.can(tmp)) drop[q * W + w] |= x & -x;
       }
-      for (const q of con.who) cutMask(G, D, q, drop.slice(q * W, q * W + W), cut);
+      for (const q of who) cutMask(G, D, q, drop.slice(q * W, q * W + W), cut);
     }
   } else if (kind === 'naked') { // these people fill exactly these lines
     let bits = 0;
@@ -489,34 +490,6 @@ export function trimPath(G, start, path) {
     if (!replay(G, start, path.filter((_, j) => keep[j]))) keep[i] = true;
   }
   return path.filter((_, j) => keep[j]);
-}
-
-// The shortest honest route to the next person, from wherever the player is.
-// `placed` is a list with a cell or null for each person.
-export function nextPlacement(G, placed, opts) {
-  const start = G.start.slice();
-  placed.forEach((c, p) => { if (c !== null) place(G, start.slice(), p, c, start); });
-  const first = placed.findIndex((c, p) => c === null && size(G, start, p) === 1);
-  if (first >= 0) return { person: first, cell: cellsOf(G, start, first)[0], path: [], start };
-  const s = solve(G, { ...opts, start, trim: false });
-  if (!s.ok) return null;
-  const reach = (path, want) => {
-    const D = start.slice();
-    for (let i = 0; i < path.length; i++) {
-      apply(G, D, path[i][1]);
-      for (let p = 0; p < G.P; p++) if (placed[p] === null && size(G, D, p) === 1 && (want === undefined || want === p)) return [p, i + 1];
-    }
-    return null;
-  };
-  const hit = reach(s.path);
-  if (!hit) return null;
-  const person = hit[0];
-  let path = s.path.slice(0, hit[1]);
-  for (let i = path.length - 1; i >= 0; i--) {
-    const t = path.filter((_, j) => j !== i);
-    if (reach(t, person)) path = t;
-  }
-  return { person, cell: cellsOf(G, s.D, person)[0], path, start };
 }
 
 // ---------- truth check on a finished board ----------

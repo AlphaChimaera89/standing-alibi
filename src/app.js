@@ -1,5 +1,7 @@
 import cases from '../data/cases.js';
-import { compile, clueText, isNote, holds, solve, nextPlacement, roomName, OBJECTS } from './engine.js';
+import guides from '../data/guides.js';
+import { compile, clueText, isNote, holds, roomName, OBJECTS } from './engine.js';
+import { plan, expand, nextPerson } from './guide.js';
 import { explain } from './explain.js';
 import { CAST, THEMES, TIERS } from './world.js';
 import { makeCase } from './generate.js';
@@ -447,18 +449,18 @@ function play(cs) {
       $('[data-h]', box).onclick = () => { lit = { no: wrong.map((p) => S.at[p]) }; draw(); $('p', box).textContent = `Check ${wrong.map(name).join(' and ')} again.`; $('[data-h]', box).remove(); };
       return;
     }
-    const nx = nextPlacement(G, S.at, tier);
+    const nx = nextPerson(G, S.at, tier);
     if (!nx) { show('<p>Everyone is placed. Name the culprit when you’re ready.</p>'); return; }
-    const steps = explain(G, nx.path, nx.start), use = [...new Set(steps.filter((s) => s.clue !== undefined).map((s) => s.clue))];
+    const steps = explain(G, nx.seq, nx.start), use = [...new Set(steps.filter((s) => s.clue !== undefined).map((s) => s.clue))];
     const src = use.slice(0, 3).map((i) => (isNote(cs, cs.clues[i]) ? `the note “${esc(clueText(cs, cs.clues[i]))}”` : `${name(cs.clues[i].p)}’s statement`)).filter((t, i, a) => a.indexOf(t) === i);
     show(`<h2>Look at ${name(nx.person)}</h2><p>You have enough to place ${name(nx.person)} next. ${src.length ? `Start with ${src.length > 1 ? src.slice(0, -1).join(', ') + ' and ' + src.at(-1) : src[0]}.` : 'Look at which rows and columns are still free.'}</p>${steps.length ? '<button data-h>Explain the reasoning</button>' : ''}`);
     const btn = $('[data-h]', box);
     if (!btn) return;
     let i = 0;
     const step = () => {
-      const s = steps[i], end = i === steps.length - 1, star = end ? nx.person : +s.points[0][0], no = s.cut.find(([p]) => p === star)?.[1] || [];
-      lit = { yes: s.open[star] || [nx.cell], no: no.length <= 15 ? no : [] };
-      show(`<h2>${esc(s.title)}</h2><p class="small">Placing ${name(nx.person)}, step ${i + 1} of ${steps.length}</p>${stepBody(s)}<p class="small">Outlined in green: where ${name(star)} could still be.${lit.no.length ? ` In red: what this step rules out for ${name(star)}.` : ''}</p><div class="row">${i ? '<button data-b>Back</button>' : ''}${end ? `<button data-e>Place ${name(nx.person)}</button>` : '<button data-f>Next step</button>'}</div>`);
+      const s = steps[i], end = i === steps.length - 1, star = end ? nx.person : s.star, all = star === 'all', no = all ? s.taken : s.cut.find(([p]) => p === star)?.[1] || [];
+      lit = { yes: all ? (s.owners || []).flatMap((o) => s.open[o]) : s.open[star] || [nx.cell], no: all || no.length <= 15 ? no : [] };
+      show(`<h2>${esc(s.title)}</h2><p class="small">Placing ${name(nx.person)}, step ${i + 1} of ${steps.length}</p>${stepBody(s)}<p class="small">${all ? `${s.owners ? `Outlined in green: where ${s.owners.map(name).join(' and ')} could be. ` : ''}In red: squares nobody${s.owners ? ' else' : ''} can use now.` : `Outlined in green: where ${name(star)} could still be.${lit.no.length ? ` In red: what this step rules out for ${name(star)}.` : ''}`}</p><div class="row">${i ? '<button data-b>Back</button>' : ''}${end ? `<button data-e>Place ${name(nx.person)}</button>` : '<button data-f>Next step</button>'}</div>`);
       draw();
       if ($('[data-b]', box)) $('[data-b]', box).onclick = () => { i--; step(); };
       if ($('[data-f]', box)) $('[data-f]', box).onclick = () => { i++; step(); };
@@ -516,9 +518,9 @@ function play(cs) {
   }
 
   // ---------- the whole solution, one illustrated step at a time ----------
-  const stepBody = (s) => `<p>${esc(s.text)}</p>${s.chain ? `<ol class="chain">${s.chain.map((t) => `<li>${esc(t)}</li>`).join('')}</ol><p>${esc(s.after)}</p>` : ''}<ul class="points">${s.points.map(([p, t]) => `<li${s.found.some((f) => f[0] === p) ? ' class="found"' : ''}>${esc(t)}</li>`).join('')}</ul>${s.also ? `<p class="small">Others with fewer possible squares now: ${esc(s.also)}.</p>` : ''}`;
+  const stepBody = (s) => `<p>${esc(s.text)}</p>${s.chain ? `<ol class="chain">${s.chain.map((t) => `<li>${esc(t)}</li>`).join('')}</ol><p>${esc(s.after)}</p>` : ''}<ul class="points">${s.points.map(([p, t]) => `<li${s.found.some((f) => f[0] === p) ? ' class="found"' : ''}>${esc(t)}</li>`).join('')}</ul>${s.notes.map((t) => `<p class="note">${esc(t)}</p>`).join('')}${s.also ? `<p class="small">${esc(s.also)}</p>` : ''}`;
   function walkthrough() {
-    const steps = explain(G, solve(G, tier).path, G.start, true), u = 100, all = n * u;
+    const steps = explain(G, expand(G, guides[cs.id] || plan(G, tier, 6).path).seq), u = 100, all = n * u;
     const spot = (c) => [(c % n) * u, Math.floor(c / n) * u];
     const over = (s, star) => {
       const at = s.at.map((c, p) => {
@@ -526,23 +528,27 @@ function play(cs) {
         const [x, y] = spot(c), now = s.found.some((f) => f[0] === p);
         return `<circle cx="${x + 50}" cy="${y + 50}" r="42" fill="${now ? '#17833f' : p === V ? '#a8281a' : '#1f2a4d'}" stroke="#fff" stroke-width="6"/><text x="${x + 50}" y="${y + 69}" font-size="54" fill="#fff" text-anchor="middle">${name(p)[0]}</text>`;
       }).join('');
-      const no = (s.cut.find(([p]) => p === star)?.[1] || []).map((c) => { const [x, y] = spot(c); return `M${x + 30} ${y + 30}l40 40m0 -40l-40 40`; }).join('');
-      const yes = (s.open[star] || []).filter((c) => !s.at.includes(c)).map((c) => { const [x, y] = spot(c); return `<rect x="${x + 6}" y="${y + 6}" width="88" height="88" rx="10" fill="#2fb45f" fill-opacity=".55" stroke="#0f6b30" stroke-width="7"/><text x="${x + 50}" y="${y + 68}" font-size="50" fill="#fff" stroke="#0f6b30" stroke-width="7" paint-order="stroke" text-anchor="middle">${name(star)[0]}</text>`; }).join('');
-      return `<path d="${no}" stroke="#fff" stroke-width="17" stroke-linecap="round"/><path d="${no}" stroke="#c22f1c" stroke-width="9" stroke-linecap="round"/>${yes}${at}`;
+      const all = star === 'all', who = all ? s.owners || [] : [star];
+      const no = (all ? s.taken : s.cut.find(([p]) => p === star)?.[1] || []).map((c) => { const [x, y] = spot(c); return `M${x + 30} ${y + 30}l40 40m0 -40l-40 40`; }).join('');
+      const yes = who.flatMap((p) => (s.open[p] || []).filter((c) => !s.at.includes(c)).map((c) => [c, who.filter((o) => s.open[o]?.includes(c)).map((o) => name(o)[0]).join('')])).filter(([c], i, a) => a.findIndex((x) => x[0] === c) === i).map(([c, letters]) => { const [x, y] = spot(c); return `<rect x="${x + 6}" y="${y + 6}" width="88" height="88" rx="10" fill="#2fb45f" fill-opacity=".55" stroke="#0f6b30" stroke-width="7"/><text x="${x + 50}" y="${y + 68}" font-size="${letters.length > 1 ? 40 : 50}" fill="#fff" stroke="#0f6b30" stroke-width="7" paint-order="stroke" text-anchor="middle">${letters}</text>`; }).join('');
+      // squares this person had already lost before this step
+      const lost = all ? [] : G.open.filter((c) => !s.at.includes(c) && !(s.open[star] || []).includes(c) && !(s.cut.find(([p]) => p === star)?.[1] || []).includes(c));
+      const dim = `<path d="${lost.map((c) => { const [x, y] = spot(c); return `M${x} ${y}h100v100h-100Z`; }).join('')}" fill="#1c1420" opacity=".5"/>`;
+      return `${dim}<path d="${no}" stroke="#fff" stroke-width="17" stroke-linecap="round"/><path d="${no}" stroke="#c22f1c" stroke-width="9" stroke-linecap="round"/>${yes}${at}`;
     };
     const base = `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><symbol id="base" viewBox="${-M} ${-M} ${all + M + 12} ${all + M + 12}">${[...Array(n * n).keys()].map((c) => { const [x, y] = spot(c); return `<rect x="${x}" y="${y}" width="101" height="101" fill="${FLOORS[G.room[c]]}"/>`; }).join('')}<path d="${[...Array(n - 1).keys()].map((i) => `M${i * 100 + 100} 0V${all}M0 ${i * 100 + 100}H${all}`).join('')}" stroke="#1c1420" stroke-opacity=".25" stroke-width="2"/>${Object.entries(objAt).map(([c, k]) => { const [x, y] = spot(c); return `<use href="#o-${k}" x="${x + 10}" y="${y + 12}" width="80" height="80" opacity=".8"/>`; }).join('')}${walls(cs, 15)}${roomLabels(cs)}${[...Array(n).keys()].map((i) => `<text class="axis" x="${i * 100 + 50}" y="${-M * 0.48}" font-size="${M * 0.6}" text-anchor="middle">${i + 1}</text><text class="axis" x="${-M * 0.55}" y="${i * 100 + 50 + M * 0.2}" font-size="${M * 0.6}" text-anchor="middle">${i + 1}</text>`).join('')}</symbol></defs></svg>`;
-    const box = `${-M} ${-M} ${all + M + 12} ${all + M + 12}`, star0 = (s) => s.found[0]?.[0] ?? s.points[0][0];
+    const box = `${-M} ${-M} ${all + M + 12} ${all + M + 12}`, star0 = (s) => s.star, label = (s, p) => (p === 'all' ? (s.owners ? 'Everyone else' : 'Everyone') : name(p)), views = (s) => [...new Set([...(s.taken ? ['all'] : []), ...(s.owners || []), ...s.points.map((x) => x[0]), s.star])];
     const d = dialog(`${base}<h2 tabindex="-1" autofocus>How to solve ${esc(cs.title)}</h2>
       <p>This is one way through, using only what you were told. Everyone starts out possibly anywhere they could stand. Each step narrows down where one or more people could be, until each has a single square left.</p>
-      <p>On the plans, <b class="ok">green squares</b> are where the chosen person could still be, and <b class="bad">red crosses</b> are squares that step rules out <b>for that person only</b>. Somebody else may still belong there, so if you’re following along on your own board, use pencil marks rather than crossing those squares off.</p>
-      <ol class="walk">${steps.map((s, i) => `<li data-i="${i}"><div class="fig"><svg viewBox="${box}" role="img" aria-label="Plan for step ${i + 1}"><use href="#base" x="${-M}" y="${-M}" width="${all + M + 12}" height="${all + M + 12}"/><g class="over">${over(s, star0(s))}</g></svg><div class="chips">Showing ${s.cut.length > 1 ? s.cut.map(([p]) => `<button data-star="${p}" aria-pressed="${p === star0(s)}">${name(p)}</button>`).join('') : name(star0(s))}</div></div><div><h3><span>${i + 1}.</span> ${esc(s.title)}</h3>${stepBody(s)}</div></li>`).join('')}</ol>
+      <p>On the plans, <b class="ok">green squares</b> are where the chosen person could still be, and <b class="bad">red crosses</b> are squares that step rules out <b>for that person only</b>. Darkened squares were ruled out for them earlier. Somebody else may still belong there, so if you’re following along on your own board, use pencil marks rather than crossing those squares off. When a whole row or column is taken, the picture shows “Everyone else”, and those squares are safe to cross off.</p>
+      <ol class="walk">${steps.map((s, i) => `<li data-i="${i}"><div class="fig"><svg viewBox="${box}" role="img" aria-label="Plan for step ${i + 1}"><use href="#base" x="${-M}" y="${-M}" width="${all + M + 12}" height="${all + M + 12}"/><g class="over">${over(s, star0(s))}</g></svg><div class="chips">Showing ${views(s).length > 1 ? views(s).map((p) => `<button data-star="${p}" aria-pressed="${p === star0(s)}">${label(s, p)}</button>`).join('') : label(s, star0(s))}</div></div><div><h3><span>${i + 1}.</span> ${esc(s.title)}</h3>${stepBody(s)}</div></li>`).join('')}</ol>
       <div class="end"><h3>So who did it?</h3><p>Everyone is placed. ${verdict()} That makes ${name(cs.culprit)} the culprit.</p></div><button class="go" data-close>Close</button>`, 'walkthrough');
     d.addEventListener('click', (e) => {
       const b = e.target.closest('[data-star]');
       if (!b) return;
       const li = b.closest('li');
       li.querySelectorAll('[data-star]').forEach((x) => x.setAttribute('aria-pressed', x === b));
-      $('.over', li).innerHTML = over(steps[li.dataset.i], +b.dataset.star);
+      $('.over', li).innerHTML = over(steps[li.dataset.i], b.dataset.star === 'all' ? 'all' : +b.dataset.star);
     });
   }
 
