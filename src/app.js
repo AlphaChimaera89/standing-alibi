@@ -2,7 +2,7 @@ import cases from '../data/cases.js';
 import { compile, clueText, isNote, holds, solve, explain, nextPlacement, OBJECTS } from './engine.js';
 import { CAST, THEMES, TIERS } from './world.js';
 import { makeCase } from './generate.js';
-import { ART, FLOORS, patterns, face } from './art.js';
+import { ART, FLOORS, studio, floorDefs, face } from './art.js';
 
 const app = document.getElementById('app');
 const $ = (s, r = document) => r.querySelector(s);
@@ -11,17 +11,36 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStar
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // ---------- saved progress (this browser only) ----------
-const KEY = 'standing-alibi';
+document.body.insertAdjacentHTML('afterbegin', studio());
+const HOLD = 380; // milliseconds to hold before a click becomes a placement
+const KEY = 'standing-alibi-2';
 let save = { solved: {}, boards: {}, shade: true, rules: false };
 try { save = { ...save, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch { /* private window */ }
 function keep() { try { localStorage.setItem(KEY, JSON.stringify(save)); } catch { /* not saved */ } }
 
 // ---------- new cases from a seed ----------
-function fromSeed(tierId, seed) {
-  const tier = TIERS[tierId - 1], themes = Object.keys(THEMES);
-  if (!tier || !(seed >= 0)) return null;
-  const p = makeCase(seed, tier, themes[seed % themes.length]);
-  return p && { ...p, id: `new-${tierId}-${seed}`, title: `Case ${seed}`, intro: `It happened at ${THEMES[p.theme].place}. ${p.people.at(-1).name} is dead, and nobody else has looked at this file before you.` };
+const dress = (p, tierId, seed) => p && { ...p, id: `new-${tierId}-${seed}`, title: `Case ${seed}`, intro: `It happened at ${THEMES[p.theme].place}. ${p.people.at(-1).name} is dead, and nobody else has looked at this file before you.` };
+let maker = null;
+const startWorker = () => (globalThis.WORKER_CODE ? new Worker(URL.createObjectURL(new Blob([globalThis.WORKER_CODE], { type: 'text/javascript' }))) : new Worker(new URL('./worker.js', import.meta.url), { type: 'module' }));
+function make(tier, seed, search, onAttempt) { // resolves with a case, or null
+  maker?.terminate(); maker = null;
+  return new Promise((resolve) => {
+    const here = async () => { // no workers available: take turns with the page
+      const themes = Object.keys(THEMES);
+      for (let i = 0; ; i++) {
+        onAttempt(i + 1);
+        await new Promise((r) => setTimeout(r, 30));
+        const s = search ? seed + i : seed, cs = makeCase(s, TIERS[tier - 1], themes[s % themes.length]);
+        if (cs || !search) { resolve(dress(cs, tier, s)); return; }
+      }
+    };
+    try {
+      const w = maker = startWorker();
+      w.onmessage = ({ data }) => { if (data.done) { w.terminate(); resolve(dress(data.cs, tier, data.seed)); } else onAttempt(data.attempt); };
+      w.onerror = () => { w.terminate(); if (maker === w) here(); };
+      w.postMessage({ tier, seed, search });
+    } catch { here(); }
+  });
 }
 
 // ---------- plan drawing ----------
@@ -31,7 +50,8 @@ function walls(cs, w) {
   let d = '';
   for (let r = 0; r <= n; r++) for (let c = 0; c < n; c++) if (at(r, c) !== at(r - 1, c)) d += `M${c * 100} ${r * 100}h100`;
   for (let c = 0; c <= n; c++) for (let r = 0; r < n; r++) if (at(r, c) !== at(r, c - 1)) d += `M${c * 100} ${r * 100}v100`;
-  return `<path d="${d}" stroke="#1f2a4d" stroke-width="${w}" stroke-linecap="square" fill="none"/>`;
+  const line = (c, k) => `<path d="${d}" stroke="${c}" stroke-width="${k}" stroke-linecap="square" fill="none"/>`;
+  return w > 16 ? line('#1f2a4d', w) : line('#2a1c18', w) + line('#7c6251', w * 0.56) + `<g transform="translate(-1.500 -1.500)">${line('#b99c84', w * 0.14)}</g>`;
 }
 function thumb(cs, lit) {
   const n = cs.n;
@@ -39,19 +59,20 @@ function thumb(cs, lit) {
   if (lit) for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) s += `<rect x="${c * 100}" y="${r * 100}" width="101" height="101" fill="${FLOORS[cs.rooms[r].charCodeAt(c) - 97]}"/>`;
   return `<svg viewBox="-12 -12 ${n * 100 + 24} ${n * 100 + 24}" aria-hidden="true">${s}${walls(cs, 22)}</svg>`;
 }
-function roomLabels(cs) { // on the widest stretch of each room
-  const n = cs.n;
+function roomLabels(cs) { // a plate on the wall above the widest stretch of each room
+  const n = cs.n, big = 15 * Math.max(1, n / 7);
   return cs.roomNames.map((name, i) => {
     const ch = String.fromCharCode(97 + i);
     let best = null;
     for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
-      if (cs.rooms[r][c] !== ch || cs.rooms[r][c - 1] === ch) continue;
-      let w = 1; while (cs.rooms[r][c + w] === ch) w++;
-      const top = cs.rooms[r - 1]?.[c] !== ch, v = Math.min(w, 2) * 10 + (top ? 5 : 0) - r * 0.1;
-      if (!best || v > best.v) best = { v, r, c, w };
+      const top = (k) => cs.rooms[r][k] === ch && cs.rooms[r - 1]?.[k] !== ch;
+      if (!top(c) || top(c - 1)) continue;
+      let w = 1; while (top(c + w)) w++;
+      if (!best || w > best.w) best = { r, c, w };
     }
-    const size = Math.min(17, (best.w * 100 - 20) / (name.length * 0.52)), wide = name.length * size * 0.52 + 14;
-    return `<g class="room-label"><rect x="${best.c * 100 + 5}" y="${best.r * 100 + 5}" width="${wide}" height="20" rx="3" fill="#fff" fill-opacity=".86"/><text x="${best.c * 100 + 5 + wide / 2}" y="${best.r * 100 + 20}" font-size="${size}" text-anchor="middle">${esc(name)}</text></g>`;
+    const size = Math.min(big, (best.w * 100 - 34) / (name.length * 0.53)), wide = name.length * size * 0.53 + 16, h = size * 1.42;
+    const x = best.c * 100 + 12, y = best.r * 100 - h / 2;
+    return `<g class="room-label"><rect x="${x}" y="${y}" width="${wide}" height="${h}" rx="4" fill="#f7ecd0" stroke="#2a1c18" stroke-width="2"/><text x="${x + wide / 2}" y="${y + h * 0.72}" font-size="${size}" text-anchor="middle">${esc(name)}</text></g>`;
   }).join('');
 }
 
@@ -86,14 +107,8 @@ function home() {
     e.preventDefault();
     const t = +$('#lvl').value, out = $('.fresh .status'), btn = $('.fresh button');
     btn.disabled = true;
-    const from = location.hash;
-    for (let i = 0; ; i++) {
-      out.textContent = `Drawing floor plans and checking alibis. Attempt ${i + 1}.`;
-      await new Promise((r) => setTimeout(r, 30));
-      if (location.hash !== from) return;
-      const seed = 10000 + Math.floor(Math.random() * 9e6), cs = fromSeed(t, seed);
-      if (cs) { ready = cs; location.hash = cs.id; return; }
-    }
+    const cs = await make(t, 10000 + Math.floor(Math.random() * 9e6), true, (i) => { if (out.isConnected) out.textContent = `Drawing floor plans and checking alibis. Attempt ${i}.${t > 3 ? ' Big boards can take a minute.' : ''}`; });
+    if (cs && out.isConnected) { ready = cs; location.hash = cs.id; }
   };
 }
 
@@ -109,18 +124,22 @@ function dialog(html, cls = '') {
 }
 function rules() {
   save.rules = true; keep();
-  const ex = (g) => `<svg viewBox="-6 -6 312 212" aria-hidden="true">${patterns()}${g}</svg>`;
+  const ex = (g) => `<svg viewBox="-6 -6 312 212" aria-hidden="true">${g}</svg>`;
+  const floors = `<svg width="0" height="0" style="position:absolute">${floorDefs(['boards', 'tile'], 'r')}</svg>`;
   const P = (id) => CAST.find((c) => c.id === id);
   const tok = (id, x, y) => `<svg x="${x + 18}" y="${y + 20}" width="64" height="64" viewBox="0 0 100 100"><clipPath id="r-${id}"><circle cx="50" cy="50" r="48"/></clipPath><g clip-path="url(#r-${id})">${face(P(id))}</g></svg>`;
-  const two = (a, b) => `<rect width="200" height="200" fill="${FLOORS[0]}"/><rect x="200" width="100" height="200" fill="${FLOORS[3]}"/>${a}<path d="M0 0H300V200H0ZM200 0V200" fill="none" stroke="#1f2a4d" stroke-width="8"/>${b}`;
-  const it = (k, x, y) => `<svg x="${x}" y="${y}" width="100" height="100" viewBox="0 0 100 100">${ART[k]}</svg>`;
-  dialog(`<h2>How to play</h2>
-    <div class="rule">${ex(two('<path d="M100 0V200M0 100H300" stroke="#1f2a4d" stroke-opacity=".2" stroke-width="3"/>', `<path d="M70 50H290M50 90V190" stroke="#e2452f" stroke-width="7" stroke-dasharray="3 15" stroke-linecap="round"/>${tok('mirek', 0, 0)}`))}<p><b>One person in each row, one in each column.</b> Once you place someone, nobody else can use their row or column.</p></div>
-    <div class="rule">${ex(two('', `${it('table', 0, 0)}${it('chair', 100, 0)}${tok('priya', 100, 0)}${it('rug', 0, 100)}${it('crate', 200, 100)}`))}<p><b>Things with a dark outline are solid.</b> You can’t stand on them. You can stand on rugs, chairs and bunks. “Beside” means directly next to something (not diagonally), in the same room.</p></div>
-    <div class="rule">${ex(two('', `${tok('osric', 0, 0)}${tok('tove', 100, 100)}${tok('leonie', 200, 0)}`))}<p><b>The culprit was alone with the victim.</b> The victim was found in a room with exactly one other person. Work out who.</p></div>
+  const two = (a, b) => `<rect width="200" height="200" fill="url(#r-0)"/><rect x="200" width="100" height="200" fill="url(#r-1)"/>${a}<path d="M0 0H300V200H0ZM200 0V200" fill="none" stroke="#2a1c18" stroke-width="11"/><path d="M0 0H300V200H0ZM200 0V200" fill="none" stroke="#7c6251" stroke-width="5"/>${b}`;
+  const it = (k, x, y) => `<use href="#o-${k}" x="${x + 6}" y="${y + 8}" width="88" height="88"/>`;
+  dialog(`${floors}<h2>How to play</h2>
+    <div class="rule">${ex(two('<path d="M100 0V200M0 100H300" stroke="#1f2a4d" stroke-opacity=".2" stroke-width="3"/>', `<path d="M70 50H290M50 90V190" stroke="#e2452f" stroke-width="7" stroke-dasharray="3 15" stroke-linecap="round"/>${tok('klaus', 0, 0)}`))}<p><b>One person in each row, one in each column.</b> Once you place someone, nobody else can use their row or column.</p></div>
+    <div class="rule">${ex(two('', `${it('table', 0, 0)}${it('chair', 100, 0)}${tok('keiko', 100, 0)}${it('rug', 0, 100)}${it('crate', 200, 100)}`))}<p><b>People can only stand on empty floor, rugs, chairs and bunks.</b> Everything else is solid. “Beside” means directly next to something, not diagonally.</p></div>
+    <div class="rule">${ex(two('', `${tok('emeka', 0, 0)}${tok('dagny', 100, 100)}${tok('ivo', 200, 0)}`))}<p><b>The culprit was alone with the victim.</b> The victim was found in a room with exactly one other person. Work out who.</p></div>
+    <p><b>Walls count.</b> “Beside” and “next to” only ever mean within the same room, never through a wall. That goes for “diagonally next to” as well.</p>
     <p>Every statement is true, except in Perjury cases, where the culprit’s is a lie. North is up. Every case has one answer, and you never need to guess.</p>
     <h3>Working it out</h3>
-    <p>Choose a person, then a square. <b>Pencil</b> notes where someone might be. <b>Cross off</b> marks a square nobody can use; you can drag it, or right-click. On a keyboard, press a person’s initial to choose them, use the arrow keys and Enter to mark squares, and press 1, 2 or 3 to switch tools.</p>
+    <p>Choose a person, then work on the plan:</p>
+    <ul class="how"><li><b>Click</b> a square to pencil them in. Click again to rub it out.</li><li><b>Hold</b> to place them. Their other pencil marks go. Hold again to take them off.</li><li><b>Right-click</b> to cross a square off. Any pencil marks in it go. You can drag.</li></ul>
+    <p>On a touchscreen, tap to pencil and hold to place, or switch to “Cross off” under the plan. On a keyboard, press a person’s initial to choose them, use the arrow keys to move, Enter to pencil, Shift+Enter to place and X to cross off.</p>
     <button class="go" data-close>Start looking</button>`, 'rules');
 }
 
@@ -141,40 +160,44 @@ function play(cs) {
   const fresh = () => ({ at: Array(n).fill(null), x: [], pen: {} });
   run = { cs, S: b?.at?.length === n ? { at: b.at, x: b.x, pen: b.pen } : fresh(), time: b?.time || 0, help: b?.help || 0, done: false };
   if (run.S.at.every((c, p) => c === cs.solution[p])) Object.assign(run, { S: fresh(), time: 0, help: 0 });
-  let who = 0, tool = 'place', focus = 0, undo = [], redo = [], drag = null, lit = null;
+  let who = 0, tool = 'pen', focus = 0, undo = [], redo = [], drag = null, held = null, lit = null;
   const me = run, name = (p) => cs.people[p].name, objAt = {};
   for (const k in cs.objects) for (const c of cs.objects[k]) objAt[c] = k;
   const solid = (c) => objAt[c] && !OBJECTS[objAt[c]].stand;
   const notes = cs.clues.map((c, i) => [c, i]).filter(([c]) => isNote(cs, c));
-  const kinds = Object.keys(cs.objects);
+  const kinds = Object.keys(cs.objects), M = 46 * Math.max(1, n / 8), sayings = (p) => cs.clues.filter((c) => c.p === p).map((c) => clueText(cs, c)).join(' ');
+  const roomAt = (c) => cs.rooms[Math.floor(c / n)]?.[c % n];
 
-  app.innerHTML = `<main class="case">
+  app.innerHTML = `<main class="case${n > 8 ? ' big' : ''}">
     <header><a href="#" class="back">All cases</a><div><h1>${esc(cs.title)}</h1><p>${tier.name}</p></div><time aria-label="Time taken">0:00</time><button class="text" data-rules>How to play</button></header>
     <section class="plan">
-      <svg class="board" viewBox="-44 -44 ${n * 100 + 54} ${n * 100 + 54}" role="group" aria-label="Floor plan">${patterns()}
-        ${[...Array(n).keys()].map((i) => `<text class="axis" x="${i * 100 + 50}" y="-16" text-anchor="middle">${i + 1}</text><text class="axis" x="-24" y="${i * 100 + 59}" text-anchor="middle">${i + 1}</text>`).join('')}
-        ${[...Array(n * n).keys()].map((c) => { const r = cs.rooms[Math.floor(c / n)].charCodeAt(c % n) - 97, xy = `x="${(c % n) * 100}" y="${Math.floor(c / n) * 100}" width="100" height="100"`; return `<rect ${xy} fill="${FLOORS[r]}"/>${cs.floors[r][0] === 'plain' ? '' : `<rect ${xy} fill="url(#p-${cs.floors[r][0]}-${r})"/>`}`; }).join('')}
-        <path d="${[...Array(n - 1).keys()].map((i) => `M${i * 100 + 100} 0V${n * 100}M0 ${i * 100 + 100}H${n * 100}`).join('')}" stroke="#1f2a4d" stroke-opacity=".22" stroke-width="2"/>
-        ${Object.entries(objAt).map(([c, k]) => `<svg x="${(c % n) * 100}" y="${Math.floor(c / n) * 100}" width="100" height="100" viewBox="0 0 100 100">${ART[k]}</svg>`).join('')}
-        <g class="marks"></g>${walls(cs, 9)}${roomLabels(cs)}<g class="people"></g>
+      <div class="frame"><svg class="board" viewBox="${-M} ${-M} ${n * 100 + M + 12} ${n * 100 + M + 12}" role="group" aria-label="Floor plan">${floorDefs(cs.floors)}
+        ${[...Array(n).keys()].map((i) => `<text class="axis" x="${i * 100 + 50}" y="${-M * 0.48}" font-size="${M * 0.58}" text-anchor="middle">${i + 1}</text><text class="axis" x="${-M * 0.55}" y="${i * 100 + 50 + M * 0.2}" font-size="${M * 0.58}" text-anchor="middle">${i + 1}</text>`).join('')}
+        ${[...Array(n * n).keys()].map((c) => { const r = cs.rooms[Math.floor(c / n)].charCodeAt(c % n) - 97, xy = `x="${(c % n) * 100}" y="${Math.floor(c / n) * 100}" width="100" height="100"`; return `<rect ${xy} fill="url(#f-${r})"/>`; }).join('')}
+        <path d="${[...Array(n - 1).keys()].map((i) => `M${i * 100 + 100} 0V${n * 100}M0 ${i * 100 + 100}H${n * 100}`).join('')}" stroke="#1c1420" stroke-opacity=".3" stroke-width="2"/>
+        ${[...Array(n * n).keys()].map((c) => { const x = (c % n) * 100, y = Math.floor(c / n) * 100; return `${roomAt(c - n) !== roomAt(c) ? `<rect x="${x}" y="${y}" width="100" height="26" fill="url(#g-wallN)"/>` : ''}${c % n === 0 || roomAt(c - 1) !== roomAt(c) ? `<rect x="${x}" y="${y}" width="18" height="100" fill="url(#g-wallW)"/>` : ''}`; }).join('')}
+        ${Object.entries(objAt).map(([c, k]) => `<use href="#o-${k}" x="${(c % n) * 100 + 7}" y="${Math.floor(c / n) * 100 + 10}" width="86" height="86"/>`).join('')}
+        <g class="marks"></g>${walls(cs, 15)}${roomLabels(cs)}<g class="people"></g><g class="ring"></g>
         <g class="hits">${[...Array(n * n).keys()].map((c) => `<rect data-c="${c}" x="${(c % n) * 100}" y="${Math.floor(c / n) * 100}" width="100" height="100" role="button" tabindex="${c ? -1 : 0}"/>`).join('')}</g>
-      </svg>
+      </svg></div>
       <div class="strip"><div>${cs.people.map((p, i) => `<button data-q="${i}" aria-label="${p.name}">${portrait(p)}</button>`).join('')}</div><p></p></div>
       <div class="tools" role="toolbar" aria-label="Tools">
-        <div class="modes">${[['place', 'Place'], ['pen', 'Pencil'], ['x', 'Cross off']].map(([k, t], i) => `<button data-tool="${k}" title="Key ${i + 1}">${t}</button>`).join('')}</div>
+        <div class="modes">${[['pen', 'Pencil'], ['x', 'Cross off']].map(([k, t]) => `<button data-tool="${k}">${t}</button>`).join('')}</div>
+        <button data-do="zoom" class="zoom" aria-pressed="false">Zoom</button>
         <button data-do="undo">Undo</button><button data-do="redo">Redo</button><button data-do="clear">Clear</button><button data-do="hint" class="hint">Hint</button>
       </div>
       <p class="status" role="status"></p>
+      <p class="tips">${matchMedia('(hover: none)').matches ? 'Tap to pencil, hold to place.' : 'Click to pencil, hold to place, right-click to cross off.'}</p>
       <label class="opt"><input type="checkbox" ${save.shade ? 'checked' : ''}> Shade rows and columns that are taken</label>
       <div class="key"><ul class="rooms">${cs.roomNames.map((r, i) => `<li><i style="background:${FLOORS[i]}"></i>${esc(r)}</li>`).join('')}</ul>
-      ${[['Solid', false], ['You can stand on', true]].map(([t, st]) => { const k = kinds.filter((o) => OBJECTS[o].stand === st); return k.length ? `<div><b>${t}</b><ul>${k.map((o) => `<li><svg viewBox="10 14 80 76" aria-hidden="true">${ART[o]}</svg>${OBJECTS[o].name}</li>`).join('')}</ul></div>` : ''; }).join('')}</div>
+      ${[['You can stand on', true], ['Solid', false]].map(([t, st]) => { const k = kinds.filter((o) => OBJECTS[o].stand === st); return k.length ? `<div><b>${t}</b><ul>${k.map((o) => `<li><svg viewBox="0 0 100 96" aria-hidden="true"><use href="#o-${o}" width="100" height="100"/></svg>${OBJECTS[o].name}</li>`).join('')}</ul></div>` : ''; }).join('')}</div>
     </section>
     <section class="file">
       <p class="intro">${esc(cs.intro)}</p>
       ${cs.liar ? '<p class="perjury">One of these statements is false: the culprit’s. Everyone else is telling the truth, and so are the scene notes.</p>' : ''}
       <ul class="cast">${cs.people.map((p, i) => {
-    const cl = cs.clues.find((c) => c.p === i), wears = [p.hat && 'hat', p.glasses && 'glasses'].filter(Boolean).join(', ');
-    return `<li><button data-p="${i}" class="person${i === V ? ' victim' : ''}">${portrait(p)}<span class="who"><b>${p.name}</b><small>${i === V ? 'The victim' : CAST.find((c) => c.id === p.id).job}${wears ? ` (${wears})` : ''}</small></span><span class="says">${i === V ? `Found with exactly one other person in the room.` : `“${esc(clueText(cs, cl))}”`}</span></button></li>`;
+    const wears = [p.hat && 'hat', p.glasses && 'glasses'].filter(Boolean).join(', ');
+    return `<li><button data-p="${i}" class="person${i === V ? ' victim' : ''}">${portrait(p)}<span class="who"><b>${p.name}</b><small>${i === V ? 'The victim' : CAST.find((c) => c.id === p.id).job}${wears ? ` (${wears})` : ''}</small></span><span class="says">${i === V ? `Found with exactly one other person in the room.` : `“${esc(sayings(i))}”`}</span></button></li>`;
   }).join('')}</ul>
       ${notes.length ? `<div class="notes"><h2>Notes from the scene</h2><ul>${notes.map(([c, i]) => `<li data-n="${i}">${esc(clueText(cs, c))}</li>`).join('')}</ul></div>` : ''}
       <button class="go accuse">Name the culprit</button>
@@ -194,20 +217,23 @@ function play(cs) {
     for (let c = 0; c < n * n; c++) {
       const x = (c % n) * 100, y = Math.floor(c / n) * 100;
       if (solid(c) || S.at.includes(c)) continue;
-      if (used.has(c)) m += `<rect x="${x}" y="${y}" width="100" height="100" fill="#1f2a4d" opacity=".34"/>`;
+      if (used.has(c)) m += `<rect x="${x}" y="${y}" width="100" height="100" fill="#1c1420" opacity=".36"/>`;
       if (S.x.includes(c)) m += `<path d="M${x + 30} ${y + 36}l40 40m0 -40l-40 40" stroke="#fff" stroke-width="17" stroke-linecap="round"/><path d="M${x + 30} ${y + 36}l40 40m0 -40l-40 40" stroke="#c22f1c" stroke-width="9" stroke-linecap="round"/>`;
     }
     if (lit) for (const c of lit) m += `<rect x="${(c % n) * 100 + 7}" y="${Math.floor(c / n) * 100 + 7}" width="86" height="86" rx="8" fill="none" stroke="#c22f1c" stroke-width="7" stroke-dasharray="14 9"/>`;
     $('.marks').innerHTML = m;
     let t = '';
-    for (const c in S.pen) if (!S.at.includes(+c)) [...S.pen[c]].sort().forEach((p, i) => {
-      const x = (c % n) * 100 + 20 + (i % 4) * 20, y = Math.floor(c / n) * 100 + 46 + Math.floor(i / 4) * 27;
-      t += `<g class="pen${p === who ? ' on' : ''}"><rect x="${x - 9.5}" y="${y - 17}" width="19" height="22" rx="4"/><text x="${x}" y="${y}" text-anchor="middle">${name(p)[0]}</text></g>`;
-    });
+    // every person has their own corner of the square, so marks never jump about
+    const cols = n > 9 ? 4 : 3, rows = Math.ceil(n / cols), sw = 88 / cols, sh = 84 / rows, fs = Math.min(sw, sh) * 0.9;
+    for (const c in S.pen) if (!S.at.includes(+c)) for (const p of S.pen[c]) {
+      const x = (c % n) * 100 + 6 + sw * (p % cols + 0.5), y = Math.floor(c / n) * 100 + 11 + sh * (Math.floor(p / cols) + 0.5), k = fs * 0.5;
+      t += `<g class="pen${p === who ? ' on' : ''}"><rect x="${x - k}" y="${y - k}" width="${2 * k}" height="${2 * k}" rx="5"/><text x="${x}" y="${y + fs * 0.33}" font-size="${fs * 0.92}" text-anchor="middle">${name(p)[0]}</text></g>`;
+    }
+    const bs = Math.min(1.5, Math.max(1, n / 7.5));
     S.at.forEach((c, p) => {
       if (c === null) return;
       const x = (c % n) * 100, y = Math.floor(c / n) * 100;
-      t += `<g class="token" transform="translate(${x + 50} ${y + 57})"><clipPath id="k${p}"><circle r="34"/></clipPath><circle r="37" fill="${p === V ? '#c22f1c' : '#1f2a4d'}"/><g clip-path="url(#k${p})"><svg x="-34" y="-34" width="68" height="68" viewBox="0 0 100 100">${face(cs.people[p])}</svg></g><circle cx="27" cy="25" r="14" fill="${p === V ? '#c22f1c' : '#1f2a4d'}"/><text x="27" y="31.5" text-anchor="middle">${name(p)[0]}</text></g>`;
+      t += `<g class="token" transform="translate(${x + 50} ${y + 53})"><ellipse cx="3" cy="7" rx="42" ry="41" fill="url(#g-shadow)"/><clipPath id="k${p}"><circle r="37"/></clipPath><circle r="40.500" fill="${p === V ? '#a8281a' : '#2a1c18'}"/><circle r="38.500" fill="url(#g-brass)"/><g clip-path="url(#k${p})"><svg x="-36" y="-36" width="72" height="72" viewBox="0 0 100 100">${face(cs.people[p])}</svg></g><g transform="translate(${43 - 14 * bs} ${41 - 14 * bs}) scale(${bs})"><circle r="14" fill="${p === V ? '#a8281a' : '#1f2a4d'}" stroke="#f7ecd0" stroke-width="2"/><text y="6.500" text-anchor="middle">${name(p)[0]}</text></g></g>`;
     });
     $('.people').innerHTML = t;
     app.querySelectorAll('.hits rect').forEach((r) => { r.setAttribute('aria-label', cellName(+r.dataset.c)); });
@@ -229,44 +255,76 @@ function play(cs) {
     if (snap() !== before) { undo.push(before); redo = []; lit = null; $('.help').innerHTML = ''; stash(); }
     draw();
   }
-  const pick = (p) => { who = p; if (tool === 'x') tool = 'place'; draw(); };
-  function mark(c, as = tool) {
-    focus = c;
-    if (solid(c)) { say(`Nobody can stand on the ${OBJECTS[objAt[c]].name}. ${cs.roomNames[G.room[c]]}, row ${Math.floor(c / n) + 1}, column ${c % n + 1}.`); return; }
-    change((S) => {
-      if (as === 'x') { if (!S.at.includes(c)) S.x = S.x.includes(c) ? S.x.filter((d) => d !== c) : [...S.x, c]; return; }
-      if (as === 'pen') {
-        if (S.at.includes(c)) return;
-        const L = S.pen[c] || [];
-        S.pen[c] = L.includes(who) ? L.filter((p) => p !== who) : [...L, who];
-        if (!S.pen[c].length) delete S.pen[c];
-        return;
-      }
-      const there = S.at.indexOf(c);
-      if (there === who) { S.at[who] = null; return; }
-      if (there >= 0) S.at[there] = null;
-      S.at[who] = c; S.x = S.x.filter((d) => d !== c);
-    });
-    say(cellName(c));
-  }
+  const pick = (p) => { who = p; draw(); };
+  const rub = (S, c, p) => { // rub out one person's mark, or everyone's
+    const L = p === undefined ? [] : (S.pen[c] || []).filter((q) => q !== p);
+    if (L.length) S.pen[c] = L; else delete S.pen[c];
+  };
+  const put = (S, p, c) => { // someone placed can't be anywhere else
+    const there = S.at.indexOf(c);
+    if (there >= 0) S.at[there] = null;
+    S.at[p] = c; S.x = S.x.filter((d) => d !== c);
+    for (const d of Object.keys(S.pen)) rub(S, d, p);
+  };
+  const blocked = (c) => {
+    if (solid(c)) say(`Nobody can stand on the ${OBJECTS[objAt[c]].name}. Row ${Math.floor(c / n) + 1}, column ${c % n + 1}, ${cs.roomNames[G.room[c]]}.`);
+    return solid(c);
+  };
+  const acts = {
+    pen(c) {
+      const there = run.S.at.indexOf(c);
+      if (there >= 0) { pick(there); say(`${name(there)} chosen. Hold here to take them off.`); return; }
+      if (run.S.x.includes(c)) { say('That square is crossed off. Right-click it to clear the cross.'); return; }
+      if (run.S.at[who] !== null) { say(`${name(who)} is already placed. Hold on a square to move them.`); return; }
+      change((S) => { if (S.pen[c]?.includes(who)) rub(S, c, who); else S.pen[c] = [...(S.pen[c] || []), who]; });
+      say(cellName(c));
+    },
+    place(c) {
+      change((S) => { if (S.at[who] === c) S.at[who] = null; else put(S, who, c); });
+      say(cellName(c));
+    },
+    x(c) {
+      change((S) => {
+        const there = S.at.indexOf(c);
+        if (there >= 0) { S.at[there] = null; return; }
+        if (S.x.includes(c)) S.x = S.x.filter((d) => d !== c); else { S.x.push(c); rub(S, c); }
+      });
+      say(cellName(c));
+    },
+  };
+  const mark = (c, as) => { focus = c; if (!blocked(c)) acts[as](c); };
 
   const cellOf = (e) => { const el = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('.hits rect'); return el ? +el.dataset.c : null; };
   const hits = $('.hits');
+  // A short click pencils; holding still for a moment places.
+  const ring = $('.ring');
+  const letGo = () => { clearTimeout(held?.timer); held = null; ring.innerHTML = ''; };
   hits.addEventListener('pointerdown', (e) => {
-    const c = +e.target.dataset.c, as = e.button === 2 ? 'x' : tool;
-    if (e.button === 1 || Number.isNaN(c)) return;
-    if (as === 'x' && !solid(c)) drag = { add: !run.S.x.includes(c), seen: new Set([c]) };
-    mark(c, as);
+    const c = +e.target.dataset.c;
+    if (e.button === 1 || Number.isNaN(c) || run.done) return;
+    letGo();
+    if (e.button === 2 || (tool === 'x' && e.pointerType === 'mouse')) {
+      if (!solid(c) && !run.S.at.includes(c)) drag = { add: !run.S.x.includes(c), seen: new Set([c]) };
+      mark(c, 'x');
+      return;
+    }
+    if (blocked(c)) return;
+    const x = (c % n) * 100 + 50, y = Math.floor(c / n) * 100 + 53;
+    held = { c, x: e.clientX, y: e.clientY, as: tool, timer: setTimeout(() => { letGo(); navigator.vibrate?.(15); mark(c, 'place'); }, HOLD) };
+    ring.innerHTML = `<circle cx="${x}" cy="${y}" r="41" pathLength="100" style="animation-duration:${HOLD - 90}ms"/>`;
   });
   hits.addEventListener('pointermove', (e) => {
-    if (!drag || run !== me) return;
+    if (run !== me) return;
+    if (held && Math.hypot(e.clientX - held.x, e.clientY - held.y) > 12 && cellOf(e) !== held.c) letGo();
+    if (!drag) return;
     const c = cellOf(e);
-    if (c === null || drag.seen.has(c) || solid(c)) return;
+    if (c === null || drag.seen.has(c) || solid(c) || run.S.at.includes(c)) return;
     drag.seen.add(c);
     if (run.S.x.includes(c) !== drag.add) mark(c, 'x');
   });
-  const up = () => { drag = null; };
-  hits.addEventListener('pointerup', up); hits.addEventListener('pointercancel', up); hits.addEventListener('pointerleave', up);
+  hits.addEventListener('pointerup', () => { if (held) { const { c, as } = held; letGo(); mark(c, as); } drag = null; });
+  const up = () => { letGo(); drag = null; };
+  hits.addEventListener('pointercancel', up); hits.addEventListener('pointerleave', up);
   hits.addEventListener('contextmenu', (e) => e.preventDefault());
   hits.addEventListener('focusin', (e) => { focus = +e.target.dataset.c; });
   run.keys = (e) => {
@@ -278,17 +336,18 @@ function play(cs) {
       const t = focus + step;
       if (t < 0 || t >= n * n || (Math.abs(step) === 1 && Math.floor(t / n) !== Math.floor(focus / n))) return;
       const el = hits.children[t]; hits.children[focus].tabIndex = -1; el.tabIndex = 0; el.focus(); say(cellName(t));
-    } else if (onCell && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); mark(focus); }
-    else if ('123'.includes(e.key)) { tool = ['place', 'pen', 'x'][e.key - 1]; draw(); }
+    } else if (onCell && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); mark(focus, e.shiftKey ? 'place' : 'pen'); }
+    else if (onCell && e.key.toLowerCase() === 'x') mark(focus, 'x');
     else { const p = cs.people.findIndex((q) => q.name[0].toLowerCase() === e.key.toLowerCase()); if (p >= 0 && e.key.length === 1) pick(p); }
   };
 
   function act(what) {
-    if (run.done) return;
+    if (run.done && what !== 'zoom') return;
     if (what === 'undo' && undo.length) { redo.push(snap()); run.S = JSON.parse(undo.pop()); stash(); }
     if (what === 'redo' && redo.length) { undo.push(snap()); run.S = JSON.parse(redo.pop()); stash(); }
     if (what === 'clear') { change((S) => Object.assign(S, fresh())); say('Board cleared. Undo brings it back.'); }
     if (what === 'hint') hint();
+    if (what === 'zoom') { const on = $('.plan').classList.toggle('zoomed'); $('.zoom').setAttribute('aria-pressed', on); }
     draw();
   }
 
@@ -305,7 +364,7 @@ function play(cs) {
     const nx = nextPlacement(G, S.at, tier);
     if (!nx) { show('<p>Everyone is placed. Name the culprit when you’re ready.</p>'); return; }
     const steps = nx.steps, use = [...new Set(steps.filter((s) => s.clue !== undefined).map((s) => s.clue))];
-    const src = use.slice(0, 3).map((i) => (isNote(cs, cs.clues[i]) ? `the note “${esc(clueText(cs, cs.clues[i]))}”` : `${name(cs.clues[i].p)}’s statement`));
+    const src = use.slice(0, 3).map((i) => (isNote(cs, cs.clues[i]) ? `the note “${esc(clueText(cs, cs.clues[i]))}”` : `${name(cs.clues[i].p)}’s statement`)).filter((t, i, a) => a.indexOf(t) === i);
     show(`<h2>Look at ${name(nx.person)}</h2><p>You have enough to place ${name(nx.person)} next. ${src.length ? `Start with ${src.length > 1 ? src.slice(0, -1).join(', ') + ' and ' + src.at(-1) : src[0]}.` : 'Look at which rows and columns are still free.'}</p>${steps.length ? '<button data-h>Explain the reasoning</button>' : ''}`);
     const btn = $('[data-h]', box);
     if (!btn) return;
@@ -318,7 +377,7 @@ function play(cs) {
       draw();
       if ($('[data-b]', box)) $('[data-b]', box).onclick = () => { i--; step(); };
       if ($('[data-f]', box)) $('[data-f]', box).onclick = () => { i++; step(); };
-      if ($('[data-e]', box)) $('[data-e]', box).onclick = () => { change((T) => { T.at[nx.person] = nx.cell; T.x = T.x.filter((c) => c !== nx.cell); }); say(`${name(nx.person)} placed.`); };
+      if ($('[data-e]', box)) $('[data-e]', box).onclick = () => { change((T) => put(T, nx.person, nx.cell)); say(`${name(nx.person)} placed.`); };
     };
     btn.onclick = step;
   }
@@ -333,7 +392,7 @@ function play(cs) {
       else if (new Set(at.map((c) => c % n)).size < n) why = 'Two people share a column.';
       else if (mates.length !== 1) why = `${name(V)} has to be in a room with exactly one other person. Here it’s ${mates.length || 'nobody'}.`;
       else {
-        const bad = cs.clues.findIndex((c, i) => (cs.liar && c.p === mates[0]) !== !holds(compile({ ...cs, liar: false }), compile({ ...cs, liar: false }).cons[i], at)), cl = cs.clues[bad];
+        const plain = compile({ ...cs, liar: false }), bad = cs.clues.findIndex((c, i) => (cs.liar && c.p === mates[0]) !== !holds(plain, plain.cons[i], at)), cl = cs.clues[bad];
         why = isNote(cs, cl) ? `The scene note “${esc(clueText(cs, cl))}” doesn’t fit.` : cs.liar && cl.p === mates[0] ? `${name(cl.p)} would be the culprit, but that statement would be true. The culprit’s has to be false.` : `${name(cl.p)}’s statement doesn’t fit.`;
       }
       box.innerHTML = `<h2>That doesn’t hold up</h2><p>${why}</p>`;
@@ -376,14 +435,16 @@ addEventListener('pagehide', () => run && stash());
 
 function route() {
   document.querySelectorAll('dialog').forEach((d) => d.close());
+  maker?.terminate(); maker = null;
   const id = decodeURIComponent(location.hash.slice(1)), known = cases.find((c) => c.id === id), m = id.match(/^new-(\d)-(\d+)$/);
   if (known) play(known);
   else if (m) {
     if (ready?.id === id) play(ready);
     else {
       stop();
-      app.innerHTML = '<p class="loading" role="status">Opening the case file.</p>';
-      setTimeout(() => { if (location.hash.slice(1) !== id) return; const cs = fromSeed(+m[1], +m[2]); if (cs) play(cs); else location.hash = ''; }, 30);
+      app.innerHTML = '<p class="loading" role="status">Opening the case file. Big boards can take a few seconds.</p>';
+      if (!TIERS[m[1] - 1]) { location.hash = ''; return; }
+      make(+m[1], +m[2], false, () => {}).then((cs) => { if (location.hash.slice(1) !== id) return; if (cs) play(cs); else { location.hash = ''; } });
     }
   } else home();
   scrollTo(0, 0);

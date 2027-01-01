@@ -2,7 +2,7 @@
 
 A deduction game about who stood where. Everyone says where they were. Place them all on the floor plan, and find out who was in the room with the victim.
 
-- 40 cases across five levels, set in eight places
+- 40 cases across five levels, from 5×5 to 12×12, set in eight places
 - New cases on demand, each with its own shareable link
 - Hints that explain the next step instead of just giving it away
 - Full worked reasoning after every solved case
@@ -15,36 +15,50 @@ On GitHub Pages: open **Settings**, then **Pages**, choose **Deploy from a branc
 
 On your computer: run `npm start` and open <http://localhost:8080>. (Opening `index.html` directly won't work, because browsers block modules from files. Run `npm run bundle` for a single file that does open directly.)
 
+## Controls
+
+| | Mouse | Touch | Keyboard |
+| --- | --- | --- | --- |
+| Choose a person | Click their card | Tap their face | Their initial |
+| Pencil them in, or rub it out | Click a square | Tap | Enter |
+| Place them, or take them off | Hold the left button | Hold | Shift+Enter |
+| Cross a square off | Right-click (you can drag) | "Cross off", then tap | X |
+
+Crossing a square off clears the pencil marks in it. Placing someone clears the rest of their pencil marks.
+
 ## Rules
 
 1. Every row and every column has exactly one person.
-2. Things with a dark outline are solid. You can stand on rugs, chairs and bunks.
-3. "Beside" means directly next to something, not diagonally, and in the same room.
-4. The victim was found in a room with exactly one other person. That person did it.
-5. All statements are true, except in Perjury cases, where the culprit's is false.
+2. People can stand on empty floor, rugs, chairs and bunks. Everything else is solid.
+3. "Beside" means directly next to something, not diagonally.
+4. "Beside" and "next to" never reach through a wall, and that includes "diagonally next to".
+5. The victim was found in a room with exactly one other person. That person did it.
+6. All statements are true, except in Perjury cases, where the culprit's is false.
+
+Suspects are named A, B, C and so on in order. The victim's name always starts with V.
 
 ## How the difficulty works
 
 `src/engine.js` solves cases the way a person does: one named technique at a time, cheapest first. Each technique has a cost, and a case's score is the total cost of the steps its solution needs. A case is only accepted if the solver finishes it with the techniques its level allows, so it has one answer and never needs a guess.
 
-| Level | People | What you need | Score |
+| Level | Board | What you need | Lowest score |
 | --- | --- | --- | --- |
-| Open Door | 5 | Statements, and rows or columns only one person can fill | 12–20 |
-| Crossed Paths | 6 | Squares that would cut someone else off | 24–38 |
-| Locked Rooms | 7 | Two people who must fill the same two rows or columns | 42–62 |
-| Long Night | 8 | Short what-ifs: suppose, follow it, find the contradiction | 66–105 |
-| Perjury | 6 | All of that, with one false statement | 46–90 |
+| Open Door | 5×5, 6×6 | Statements, and rows or columns only one person can fill | 10 |
+| Crossed Paths | 7×7 | Squares that would cut someone else off | 26 |
+| Locked Rooms | 8×8, 9×9 | Two people who must fill the same two rows or columns | 42 |
+| Long Night | 10×10 | Short what-ifs: suppose, follow it, find the contradiction | 64 |
+| Perjury | 11×11, 12×12 | All of that, with one false statement | 84 |
 
 The generator also rejects cases where any statement is unnecessary, and limits how many statements pin someone down directly.
 
-If a level feels wrong, change its entry in `TIERS` in `src/world.js`, then run `npm run cases` to rebuild (allow about ten minutes) and `npm test`.
+If a level feels wrong, change its entry in `TIERS` in `src/world.js`, then run `npm run cases` to rebuild (allow about 20 minutes) and `npm test` (about five).
 
 ## Files
 
 | Path | What it does |
 | --- | --- |
 | `src/engine.js` | Solver, hints and wording of statements |
-| `src/generate.js` | Floor plans and the search for good sets of statements |
+| `src/generate.js`, `src/worker.js` | Floor plans and the search for good sets of statements |
 | `src/world.js` | Cast, settings and levels |
 | `src/art.js` | All the artwork, as SVG |
 | `src/app.js`, `src/style.css` | The game itself |

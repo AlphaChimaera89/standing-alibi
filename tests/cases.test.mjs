@@ -19,7 +19,6 @@ function referee(cs) {
   const nextTo = (c, o) => beside(c).some((d) => thing[d] === o);
   const spot = (c, cl) => (cl.act === 'on' ? thing[c] === cl.obj : nextTo(c, cl.obj));
   const wears = (i, set) => set === 'all' || cs.people[i][set];
-  const need = (cl) => [cl.p, cl.q, cl.r].filter((x) => x !== undefined);
   const truth = (cl, S) => {
     const me = S[cl.p], him = S[cl.q];
     const roomies = () => S.map((_, i) => i).filter((i) => i !== cl.p && room(S[i]) === room(me));
@@ -29,7 +28,8 @@ function referee(cs) {
       case 'either': return room(me) === cl.rooms[0] || room(me) === cl.rooms[1];
       case 'by': return nextTo(me, cl.obj) && (cl.room === undefined || room(me) === cl.room);
       case 'both': return nextTo(me, cl.objs[0]) && nextTo(me, cl.objs[1]);
-      case 'on': return thing[me] === cl.obj;
+      case 'on': return thing[me] === cl.obj && (cl.room === undefined || room(me) === cl.room);
+      case 'edge': return row(me) === 0 || col(me) === 0 || row(me) === n - 1 || col(me) === n - 1;
       case 'row': return row(me) === cl.i;
       case 'col': return col(me) === cl.i;
       case 'bare': return beside(me).every((d) => !thing[d]);
@@ -43,7 +43,7 @@ function referee(cs) {
       }
       case 'same': return room(me) === room(him);
       case 'diff': return room(me) !== room(him);
-      case 'diag': return Math.abs(row(me) - row(him)) === 1 && Math.abs(col(me) - col(him)) === 1;
+      case 'diag': return room(me) === room(him) && Math.abs(row(me) - row(him)) === 1 && Math.abs(col(me) - col(him)) === 1;
       case 'next': return Math.abs(cl.axis === 'row' ? row(me) - row(him) : col(me) - col(him)) === 1;
       case 'mid': { const f = cl.axis === 'row' ? row : col; return (f(me) - f(him)) * (f(S[cl.r]) - f(me)) > 0; }
       case 'company': return roomies().filter((i) => wears(i, cl.set)).length === cl.k;
@@ -52,32 +52,54 @@ function referee(cs) {
     }
     throw new Error(cl.t);
   };
-  const local = (cl) => !['company', 'someone', 'tally'].includes(cl.t);
-  const final = (S) => {
-    const mates = S.map((_, i) => i).filter((i) => i !== V && room(S[i]) === room(S[V]));
-    if (mates.length !== 1) return false;
-    return cs.clues.every((cl) => truth(cl, S) === !(cs.liar && cl.p === mates[0]));
-  };
-  // place people in an order that lets statements fail early
-  const order = [], left = new Set([...Array(n).keys()]);
-  while (left.size) {
-    const gain = (p) => (cs.liar ? 0 : cs.clues.filter((cl) => local(cl) && need(cl).every((x) => x === p || order.includes(x)) && need(cl).includes(p)).length);
-    const p = [...left].sort((a, b) => gain(b) - gain(a))[0];
-    order.push(p); left.delete(p);
-  }
+  // Try each suspect as the culprit in turn. That settles which statements are
+  // true, and then it is a plain search: always place whoever has the fewest
+  // squares left, and drop squares that contradict the people already placed.
+  const found = [], two = (cl) => ['dir', 'same', 'diff', 'diag', 'next'].includes(cl.t), one = (cl) => ['in', 'notin', 'either', 'by', 'both', 'on', 'row', 'col', 'bare', 'corner', 'edge'].includes(cl.t);
   const open = [...Array(n * n).keys()].filter((c) => !(c in thing) || STAND.includes(thing[c]));
-  const found = [], S = Array(n);
-  (function go(k, rows, cols) {
-    if (k === n) { if (final(S)) found.push([...S]); return; }
-    const p = order[k], done = order.slice(0, k + 1);
-    const live = cs.liar ? [] : cs.clues.filter((cl) => local(cl) && need(cl).includes(p) && need(cl).every((x) => done.includes(x)));
-    for (const c of open) {
-      if (rows >> row(c) & 1 || cols >> col(c) & 1) continue;
-      S[p] = c;
-      if (live.every((cl) => truth(cl, S))) go(k + 1, rows | 1 << row(c), cols | 1 << col(c));
-    }
-    S[p] = undefined;
-  })(0, 0, 0);
+  let nodes = 0;
+  for (let guilty = 0; guilty < V; guilty++) {
+    const want = (cl) => !(cs.liar && cl.p === guilty);
+    const S = Array(n), start = S.fill(null).map((_, p) => open.filter((c) => cs.clues.every((cl) => !one(cl) || cl.p !== p || truth(cl, Object.assign([], { [p]: c })) === want(cl))));
+    const counts = cs.clues.filter((cl) => ['company', 'someone', 'tally'].includes(cl.t));
+    const fits = (S, dom) => { // could the head-counts still come out right?
+      const could = (i, f) => (S[i] !== null ? f(S[i]) : dom[i].some(f)), must = (i, f) => (S[i] !== null ? f(S[i]) : dom[i].every(f));
+      const range = (who, f) => [who.filter((i) => must(i, f)).length, who.filter((i) => could(i, f)).length];
+      for (const cl of counts) {
+        if (cl.t === 'tally') {
+          const [lo, hi] = range([...S.keys()].filter((i) => wears(i, cl.set)), (c) => (cl.room !== undefined ? room(c) === cl.room : spot(c, cl)));
+          if (lo > cl.k || hi < cl.k) return false;
+        } else if (S[cl.p] !== null) {
+          const rm = room(S[cl.p]), mates = [...S.keys()].filter((i) => i !== cl.p && (cl.t === 'someone' || wears(i, cl.set)));
+          const [lo, hi] = range(mates, (c) => room(c) === rm && (cl.t !== 'someone' || spot(c, cl)));
+          const yes = cl.t === 'someone' ? hi > 0 : lo <= cl.k && cl.k <= hi, no = cl.t === 'someone' ? lo === 0 : !(lo === cl.k && hi === cl.k);
+          if (want(cl) ? !yes : !no) return false;
+        }
+      }
+      return true;
+    };
+    (function go(S, dom) {
+      if (++nodes > 3e6) throw new Error('search too large');
+      const left = [...S.keys()].filter((i) => S[i] === null);
+      if (!left.length) { if (cs.clues.every((cl) => truth(cl, S) === want(cl))) found.push([...S]); return; }
+      const p = left.reduce((a, b) => (dom[b].length < dom[a].length ? b : a));
+      for (const c of dom[p]) {
+        const T = [...S]; T[p] = c;
+        const next = dom.map((d, i) => (T[i] !== null ? d : d.filter((x) => {
+          if (row(x) === row(c) || col(x) === col(c)) return false;
+          if (p === V && (room(x) === room(c)) !== (i === guilty)) return false;
+          if (i === V && (room(x) === room(c)) !== (p === guilty)) return false;
+          T[i] = x;
+          const ok = cs.clues.every((cl) => !two(cl) || !((cl.p === p && cl.q === i) || (cl.p === i && cl.q === p)) || truth(cl, T) === want(cl));
+          T[i] = null;
+          return ok;
+        })));
+        if (next.some((d, i) => T[i] === null && !d.length)) continue;
+        if (cs.clues.some((cl) => cl.t === 'mid' && [cl.p, cl.q, cl.r].every((i) => T[i] !== null) && truth(cl, T) !== want(cl))) continue;
+        if (fits(T, next)) go(T, next);
+      }
+    })(S, start);
+  }
   return found;
 }
 
@@ -87,12 +109,38 @@ test('there are 40 cases, eight per tier, no duplicates', () => {
   assert.equal(new Set(cases.map((c) => c.title)).size, 40);
   assert.equal(new Set(cases.map((c) => c.rooms.join() + c.solution.join())).size, 40);
   for (const c of cases) assert.ok(THEMES[c.theme]);
+  assert.equal(Math.min(...cases.map((c) => c.n)), 5);
+  assert.equal(Math.max(...cases.map((c) => c.n)), 12);
+  for (const c of cases) { // one person per row and column, named A, B, C... then V
+    assert.equal(c.people.length, c.n);
+    assert.equal(new Set(c.solution.map((x) => x % c.n)).size, c.n);
+    assert.equal(new Set(c.solution.map((x) => Math.floor(x / c.n))).size, c.n);
+    assert.equal(c.people.map((p) => p.name[0]).join(''), 'ABCDEFGHIJK'.slice(0, c.n - 1) + 'V');
+  }
+});
+test('every room is one connected space', () => {
+  for (const c of cases) c.roomNames.forEach((name, i) => {
+    const mine = (r, k) => c.rooms[r]?.charCodeAt(k) - 97 === i, cells = [];
+    for (let r = 0; r < c.n; r++) for (let k = 0; k < c.n; k++) if (mine(r, k)) cells.push(r + ',' + k);
+    const seen = new Set([cells[0]]), todo = [cells[0]];
+    while (todo.length) {
+      const [r, k] = todo.pop().split(',').map(Number);
+      for (const [y, x] of [[r - 1, k], [r + 1, k], [r, k - 1], [r, k + 1]]) if (mine(y, x) && !seen.has(y + ',' + x)) { seen.add(y + ',' + x); todo.push(y + ',' + x); }
+    }
+    assert.equal(seen.size, cells.length, `${c.title}: ${name} is split`);
+  });
+});
+test('nobody is called “next to” someone in another room', () => {
+  for (const c of cases) for (const cl of c.clues) if (cl.t === 'diag' && !(c.liar && cl.p === c.culprit)) {
+    const room = (x) => c.rooms[Math.floor(x / c.n)][x % c.n];
+    assert.equal(room(c.solution[cl.p]), room(c.solution[cl.q]), c.title);
+  }
 });
 for (const c of cases) test(`${c.id} ${c.title}: exactly one answer, reachable without guessing`, () => {
   assert.deepEqual(referee(c), [c.solution]);
   const t = TIERS[c.tier - 1], G = compile(c), s = solve(G, t);
   assert.ok(s.ok);
-  assert.ok(s.score >= t.score[0] && s.score <= t.score[1]);
+  assert.ok(s.score >= t.min);
   const found = new Map(explain(G, s.path).flatMap((e) => e.found));
   c.solution.forEach((cell, p) => { if (found.has(p)) assert.equal(found.get(p), cell); });
 });

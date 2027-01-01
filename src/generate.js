@@ -1,7 +1,7 @@
 // Builds new cases: a floor plan, a true arrangement, then a hill-climb over
 // possible statements until the solver's own working matches the tier.
-import { compile, solve, cellTest, holds, OBJECTS } from './engine.js';
-import { CAST, THEMES } from './world.js';
+import { compile, solve, size, cellTest, holds, OBJECTS } from './engine.js';
+import { SUSPECTS, VICTIMS, THEMES, ROOMS } from './world.js';
 
 export function rng(seed) { // mulberry32
   let a = seed >>> 0;
@@ -28,7 +28,7 @@ function floorPlan(R, n, rects, rooms) {
   while (ids.length > rooms) { // join neighbours into L-shapes
     const count = (i) => id.filter((v) => v === i).length;
     const small = [...ids].sort((a, b) => count(a) - count(b))[0], nb = [];
-    id.forEach((v, c) => { if (v === small) for (const d of [c % n && c - 1, c % n < n - 1 && c + 1, c - n, c + n]) if (d !== false && id[d] !== undefined && id[d] !== small) nb.push(id[d]); });
+    id.forEach((v, c) => { if (v === small) for (const d of [c % n ? c - 1 : -1, c % n < n - 1 ? c + 1 : -1, c - n, c + n]) if (id[d] !== undefined && id[d] !== small) nb.push(id[d]); });
     const to = R.pick(nb);
     id.forEach((v, c) => { if (v === small) id[c] = to; });
     ids = ids.filter((i) => i !== small);
@@ -36,12 +36,12 @@ function floorPlan(R, n, rects, rooms) {
   const map = new Map(); // letter by reading order
   const out = id.map((v) => { if (!map.has(v)) map.set(v, map.size); return map.get(v); });
   const sizes = ids.map((_, i) => out.filter((v) => v === i).length);
-  if (Math.min(...sizes) < 3 || Math.max(...sizes) > n * n * 0.34) return null;
+  if (Math.min(...sizes) < 3 || Math.max(...sizes) > n * n * (n < 9 ? 0.34 : 0.22)) return null;
   return out;
 }
 
-export function scene(R, tier, themeId) {
-  const { n, rects, rooms } = tier, theme = THEMES[themeId];
+export function scene(R, tier, themeId, n) {
+  const rooms = ROOMS[n], rects = rooms + (n > 5 ? 2 : 1) + (n > 9 ? 1 : 0), theme = THEMES[themeId];
   for (;;) {
     const room = floorPlan(R, n, rects, rooms);
     if (!room) continue;
@@ -54,45 +54,46 @@ export function scene(R, tier, themeId) {
     const put = (c, o) => (objects[o] ??= []).push(c);
     let blocked = Math.round(n * n * (0.27 + R() * 0.08));
     for (const c of free) {
-      const kinds = info[room[c]][3], solid = kinds.filter((k) => !OBJECTS[k].stand), soft = kinds.filter((k) => OBJECTS[k].stand);
+      const kinds = info[room[c]][2], solid = kinds.filter((k) => !OBJECTS[k].stand), soft = kinds.filter((k) => OBJECTS[k].stand);
       if (blocked > 0 && solid.length) { put(c, R.pick(solid)); blocked--; }
       else if (soft.length && R() < 0.24) put(c, R.pick(soft));
     }
-    for (const c of sol) { const soft = info[room[c]][3].filter((k) => OBJECTS[k].stand); if (soft.length && R() < 0.35) put(c, R.pick(soft)); }
+    for (const c of sol) { const soft = info[room[c]][2].filter((k) => OBJECTS[k].stand); if (soft.length && R() < 0.35) put(c, R.pick(soft)); }
     for (const k in objects) objects[k].sort((a, b) => a - b);
-    // distinct initials come free: every cast name starts with its own letter
-    const cast = R.shuffle(CAST).slice(0, n);
+    const cast = [...Array(n - 1).keys()].map((i) => R.pick(SUSPECTS.filter((p) => p.name[0] === String.fromCharCode(65 + i))));
+    cast.push(R.pick(VICTIMS));
     const hats = cast.filter((p) => p.hat).length, gl = cast.filter((p) => p.glasses).length;
     if (hats < 2 || hats > n - 2 || gl < 1 || gl > n - 2) continue;
     const rows = [];
     for (let r = 0; r < n; r++) rows.push(room.slice(r * n, r * n + n).map((v) => String.fromCharCode(97 + v)).join(''));
     const culprit = sol.findIndex((c, i) => i !== V && room[c] === room[sol[V]]);
-    return { n, theme: themeId, rooms: rows, roomNames: info.map((i) => i[0]), floors: info.map((i) => [i[1], i[2]]), objects,
+    return { n, theme: themeId, rooms: rows, roomNames: info.map((i) => i[0]), floors: info.map((i) => i[1]), objects,
       people: cast.map((p) => ({ id: p.id, name: p.name, hat: !!p.hat, glasses: !!p.glasses })), solution: sol, culprit, liar: !!tier.liar, clues: [] };
   }
 }
 
 // Every statement each suspect could make, grouped by type.
-function pools(puz) {
-  const G = compile({ ...puz, clues: [], liar: false }), n = G.n, V = G.V, sol = puz.solution;
-  const objs = Object.keys(puz.objects), rooms = puz.roomNames.map((_, i) => i);
-  const truth = (cl) => holds(compile({ ...puz, clues: [cl], liar: false }), compile({ ...puz, clues: [cl], liar: false }).cons[0], sol);
+function pools(puz, G) {
+  const n = G.n, V = G.V, sol = puz.solution;
+  const objs = Object.keys(puz.objects), rooms = puz.roomNames.map((_, i) => i), far = n > 8 ? 5 : 3;
+  const honest = compile({ ...puz, clues: [], liar: false }, G), truth = (cl) => holds(G, honest.make(cl), sol);
   const out = [];
   for (let p = 0; p < V; p++) {
-    const L = [], others = [...Array(G.P).keys()].filter((q) => q !== p);
-    const liar = puz.liar && p === puz.culprit;
+    const L = [], others = G.everyone.filter((q) => q !== p), liar = puz.liar && p === puz.culprit;
     for (const r of rooms) { L.push({ t: 'in', room: r }, { t: 'notin', room: r }); for (const s of rooms) if (s > r) L.push({ t: 'either', rooms: [r, s] }); }
     for (const o of objs) {
-      if (OBJECTS[o].stand) L.push({ t: 'on', obj: o }); else { L.push({ t: 'by', obj: o }); for (const r of rooms) L.push({ t: 'by', obj: o, room: r }); }
+      const t = OBJECTS[o].stand ? 'on' : 'by';
+      L.push({ t, obj: o }, { t: 'someone', act: t, obj: o });
+      for (const r of rooms) L.push({ t, obj: o, room: r });
       for (const o2 of objs) if (!OBJECTS[o].stand && !OBJECTS[o2].stand && o < o2) L.push({ t: 'both', objs: [o, o2] });
-      L.push({ t: 'someone', act: OBJECTS[o].stand ? 'on' : 'by', obj: o });
     }
     for (let i = 0; i < n; i++) L.push({ t: 'row', i }, { t: 'col', i });
-    L.push({ t: 'bare' }, { t: 'corner' });
+    L.push({ t: 'bare' }, { t: 'corner' }, { t: 'edge' });
     for (const q of others) {
-      for (const d of 'NSWE') for (let k = 0; k <= 3; k++) L.push({ t: 'dir', d, k, q });
+      for (const d of 'NSWE') for (let k = 0; k <= far; k++) L.push({ t: 'dir', d, k, q });
       if (q !== V) L.push({ t: 'same', q }, { t: 'diff', q });
-      L.push({ t: 'diag', q }, { t: 'next', q, axis: 'row' }, { t: 'next', q, axis: 'col' });
+      if (q !== V || liar) L.push({ t: 'diag', q }); // it would give the culprit away
+      L.push({ t: 'next', q, axis: 'row' }, { t: 'next', q, axis: 'col' });
       for (const r of others) if (r > q) L.push({ t: 'mid', q, r, axis: 'row' }, { t: 'mid', q, r, axis: 'col' });
     }
     for (let k = 0; k <= 3; k++) { L.push({ t: 'company', set: 'all', k }); if (k < 3) L.push({ t: 'company', set: 'hat', k }, { t: 'company', set: 'glasses', k }); }
@@ -101,32 +102,28 @@ function pools(puz) {
       const cl = { ...c, p };
       if (truth(cl) === liar) continue;
       const ct = cellTest(G, cl);
-      if (ct) { const s = G.open.filter(ct).length; if (s < 2 || s > G.open.length * 0.8) continue; }
+      if (ct) { const s = G.open.filter(ct).length; if (s < 2 || s > G.open.length * 0.8 || (liar && s < 3)) continue; }
       (by[cl.t] ??= []).push(cl);
     }
     out.push(by);
   }
   const notes = {};
-  for (const set of ['all', 'hat', 'glasses']) {
-    for (let k = 0; k <= 3; k++) {
-      const add = (c) => { const cl = { t: 'tally', set, k, ...c }; if (truth(cl)) (notes[k ? set : 'none'] ??= []).push(cl); };
-      for (const r of rooms) add({ room: r });
-      for (const o of objs) { const act = OBJECTS[o].stand ? 'on' : 'by'; if (puz.objects[o].length > 1) add({ act, obj: o }); }
-    }
+  for (const set of ['all', 'hat', 'glasses']) for (let k = 0; k <= 3; k++) {
+    const add = (c) => { const cl = { t: 'tally', set, k, ...c }; if (truth(cl)) (notes[k ? set : 'none'] ??= []).push(cl); };
+    for (const r of rooms) add({ room: r });
+    for (const o of objs) { const act = OBJECTS[o].stand ? 'on' : 'by'; if (puz.objects[o].length > 1) add({ act, obj: o }); }
   }
   // where the victim was found, for the perjury tier
-  const found = [];
+  const found = [{ t: 'corner' }, { t: 'edge' }];
   for (const o of objs) found.push({ t: OBJECTS[o].stand ? 'on' : 'by', obj: o });
-  found.push({ t: 'corner' });
   for (const r of rooms) for (const q of rooms) if (q > r) found.push({ t: 'either', rooms: [r, q] });
-  const body = found.map((c) => ({ ...c, p: V })).filter(truth);
-  return { by: out, notes, body };
+  return { by: out, notes, body: found.map((c) => ({ ...c, p: V })).filter(truth) };
 }
 
-const WEIGHT = { in: 1, notin: 1, either: 2, by: 3, both: 2, on: 2, row: 1, col: 1, bare: 1, corner: 2, dir: 6, same: 3, diff: 1, diag: 3, next: 3, mid: 3, company: 5, someone: 4 };
+const WEIGHT = { in: 1, notin: 1, either: 2, by: 3, both: 2, on: 2, row: 1, col: 1, bare: 1, corner: 2, edge: 1, dir: 6, same: 3, diff: 1, diag: 3, next: 3, mid: 3, company: 5, someone: 4 };
 const DIRECT = new Set(['in', 'row', 'col']);
 export const family = (c) => (c.t === 'dir' ? (c.k ? 'dirk' : 'dir') : c.t === 'company' ? 'company' : c.t);
-const isCell = (c) => ['in', 'notin', 'either', 'by', 'both', 'on', 'row', 'col', 'bare', 'corner'].includes(c.t);
+const isCell = (c) => ['in', 'notin', 'either', 'by', 'both', 'on', 'row', 'col', 'bare', 'corner', 'edge'].includes(c.t);
 
 function pickFrom(R, by, easy) {
   const ts = Object.keys(by);
@@ -137,22 +134,22 @@ function pickFrom(R, by, easy) {
 }
 
 // How good is this set of statements? Solved cases score above 0.
-function rate(puz, tier) {
-  const G = compile(puz);
-  const s = solve(G, { max: tier.max, suppose: tier.suppose, maxSuppose: 4 });
-  if (!s.ok) { let left = 0; for (let i = 0; i < s.D.length; i++) for (let x = s.D[i]; x; x &= x - 1) left++; return { q: -left, s }; }
+function rate(puz, G0, tier) {
+  const G = compile(puz, G0), n = G.n;
+  const s = solve(G, { max: tier.max, suppose: tier.suppose, maxSuppose: 4, near: n * 3 });
+  if (!s.ok) return { q: -(s.open ?? n * n), s };
   let q = 100;
-  const [lo, hi] = tier.score;
-  if (s.score < lo) q -= (lo - s.score) * 2; else if (s.score > hi) q -= (s.score - hi);
   const hard = s.path.filter((x) => x[0] >= tier.need[0]).length;
   if (hard < tier.need[1]) q -= 12 * (tier.need[1] - hard);
-  const fam = {};
+  q -= 1.5 * Math.max(0, tier.min - s.score);
+  q -= 5 * Math.max(0, s.path.filter((x) => x[1][0] === 'suppose').length - 2); // a few what-ifs are plenty
+  const fam = {}, most = Math.max(2, Math.ceil(n / 4));
   for (const c of puz.clues) fam[family(c)] = (fam[family(c)] || 0) + 1;
-  for (const k in fam) if (fam[k] > 2) q -= 10 * (fam[k] - 2);
+  for (const k in fam) if (fam[k] > most) q -= 10 * (fam[k] - most);
   q += 2 * Object.keys(fam).length;
-  q -= 14 * Math.max(0, puz.clues.filter((c) => DIRECT.has(c.t)).length - tier.direct);
-  const cells = puz.clues.filter(isCell).length; // solo statements vs. ones about others
-  q -= 8 * Math.max(0, cells - Math.ceil(puz.n * 0.45));
+  q -= 14 * Math.max(0, puz.clues.filter((c) => DIRECT.has(c.t) && c.p !== G.V).length - tier.direct);
+  const cells = puz.clues.filter((c) => isCell(c) && c.p !== G.V).length; // solo statements vs. ones about others
+  q -= 8 * Math.max(0, cells - Math.ceil(n * 0.45));
   // every statement has to matter
   const used = new Set();
   for (const [, m] of s.path) { if (m[0] === 'clue') used.add(m[1]); if (m[0] === 'suppose') { for (const k of m[3]) if (k[0] === 'clue') used.add(k[1]); } }
@@ -161,26 +158,37 @@ function rate(puz, tier) {
   return { q, s, idle, hard };
 }
 
-export function makeCase(seed, tier, themeId, { tries = tier.liar ? 450 : 260, debug } = {}) {
-  const R = rng(seed), puz = scene(R, tier, themeId), pool = pools(puz), V = puz.n - 1, easy = tier.id === 1;
+export function makeCase(seed, tier, themeId, { side, tries, debug } = {}) {
+  const n = side || tier.sizes[seed % tier.sizes.length];
+  tries ??= tier.liar ? 1100 : 200 + n * 25;
+  const R = rng(seed), puz = scene(R, tier, themeId, n), G = compile(puz), pool = pools(puz, G), V = n - 1, easy = tier.id === 1;
   if (pool.by.some((b) => !Object.keys(b).length)) return null;
-  const noteKinds = Object.keys(pool.notes), last = V + tier.notes, pickNote = (j) => (tier.liar && j === last - 1 ? R.pick(pool.body) : R.pick(pool.notes[R.pick(noteKinds)]));
-  let clues = pool.by.map((b) => pickFrom(R, b, easy));
-  for (let i = 0; i < tier.notes; i++) clues.push(pickNote(V + i));
+  const noteKinds = Object.keys(pool.notes);
+  // slots: one statement each, then second statements, then scene notes
+  const slots = [...Array(V).keys()];
+  for (const p of R.shuffle([...Array(V).keys()]).slice(0, Math.round(V * tier.double))) slots.push(p);
+  for (let i = 0; i < tier.notes; i++) slots.push(tier.liar && i === tier.notes - 1 ? 'body' : 'note');
+  const fill = (s) => (s === 'note' ? R.pick(pool.notes[R.pick(noteKinds)]) : s === 'body' ? R.pick(pool.body) : pickFrom(R, pool.by[s], easy));
+  let clues = slots.map(fill);
   // (plain arithmetic only, so a shared seed gives the same case in every browser)
-  let cur = { ...rate({ ...puz, clues }, tier), clues }, best = cur;
+  let cur = { ...rate({ ...puz, clues }, G, tier), clues }, best = cur, since = 0;
   for (let i = 0; i < tries; i++) {
-    const t = [...cur.clues], j = R.int(t.length);
-    t[j] = j < V ? pickFrom(R, pool.by[j], easy) : pickNote(j);
+    const t = [...cur.clues];
+    let j = R.int(t.length);
+    if (cur.q < 0 && -cur.q < n * 3 && R() < 0.6) { // nearly there: work on whoever is still loose
+      const loose = G.everyone.filter((p) => size(G, cur.s.D, p) > 1), at = slots.map((_, k) => k).filter((k) => loose.includes(slots[k]));
+      if (at.length) j = R.pick(at);
+    }
+    t[j] = fill(slots[j]);
     if (new Set(t.map((c) => JSON.stringify(c))).size < t.length) continue;
-    const r = rate({ ...puz, clues: t }, tier), T = 3 * (1 - i / tries), x = (cur.q - r.q) / (T + 0.01);
+    const mine = t.filter((c) => c.p === slots[j] && c.p !== undefined); // two statements, two subjects
+    if (mine.length > 1 && (family(mine[0]) === family(mine[1]) || (isCell(mine[0]) && isCell(mine[1])))) continue;
+    const r = rate({ ...puz, clues: t }, G, tier), T = (cur.q < 0 ? n / 2 : 3) * (1 - i / tries), x = (cur.q - r.q) / (T + 0.01);
     if (r.q >= cur.q || R() * (1 + x + x * x / 2 + x * x * x / 6) < 1) cur = { ...r, clues: t };
-    if (cur.q > best.q) best = cur;
-    if (i === (tier.liar ? 240 : 110) && best.q < 0) return null; // this floor plan isn't going anywhere
+    if (cur.q > best.q) { best = cur; since = 0; } else if (++since > 130 && best.q > 100) break;
+    if (i === Math.floor(tries * 0.6) && best.q < 0) break; // this floor plan isn't going anywhere
   }
-  if (debug) console.log(seed, 'q', best.q, 'ok', best.s.ok, 'score', best.s.score, 'idle', best.idle, 'hard', best.hard);
-  if (!best.s.ok || best.idle || best.hard < tier.need[1]) return null;
-  const [lo, hi] = tier.score;
-  if (best.s.score < lo || best.s.score > hi) return null;
+  if (debug) console.log(seed, n, 'q', best.q, 'ok', best.s.ok, 'score', best.s.score, 'idle', best.idle, 'hard', best.hard);
+  if (!best.s.ok || best.idle || best.hard < tier.need[1] || best.s.score < tier.min) return null;
   return { ...puz, clues: best.clues, tier: tier.id, score: best.s.score, quality: best.q, seed };
 }
