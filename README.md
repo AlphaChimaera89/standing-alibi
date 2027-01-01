@@ -5,7 +5,8 @@ A deduction game about who stood where. Everyone says where they were. Place the
 - 40 cases across five levels, from 5×5 to 12×12, set in eight places
 - New cases on demand, each with its own shareable link
 - Hints that explain the next step instead of just giving it away
-- Full worked reasoning after every solved case
+- An illustrated, step-by-step explanation after every solved case
+- Remembers what you've solved and your best times, and lets you replay any case
 - Works on phones and computers, by mouse, touch or keyboard
 - No accounts, no tracking. Progress stays in your browser
 
@@ -57,7 +58,8 @@ If a level feels wrong, change its entry in `TIERS` in `src/world.js`, then run 
 
 | Path | What it does |
 | --- | --- |
-| `src/engine.js` | Solver, hints and wording of statements |
+| `src/engine.js` | Solver, and wording of statements |
+| `src/explain.js` | Plain-English explanations for hints and full solutions |
 | `src/generate.js`, `src/worker.js` | Floor plans and the search for good sets of statements |
 | `src/world.js` | Cast, settings and levels |
 | `src/art.js` | All the artwork, as SVG |

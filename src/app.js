@@ -1,5 +1,6 @@
 import cases from '../data/cases.js';
-import { compile, clueText, isNote, holds, solve, explain, nextPlacement, OBJECTS } from './engine.js';
+import { compile, clueText, isNote, holds, solve, nextPlacement, roomName, OBJECTS } from './engine.js';
+import { explain } from './explain.js';
 import { CAST, THEMES, TIERS } from './world.js';
 import { makeCase } from './generate.js';
 import { ART, FLOORS, studio, floorDefs, face } from './art.js';
@@ -14,10 +15,50 @@ const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 document.body.insertAdjacentHTML('afterbegin', studio());
 const HOLD = 750; // milliseconds to hold before a click becomes a placement
 const RING = 300; // the ring only shows after this long, so a plain click never sees it
+// Everything is kept in this browser. In the copy that lives in Claude it is
+// also kept with the player's own account, so it follows them between devices.
 const KEY = 'standing-alibi-2';
-let save = { solved: {}, boards: {}, shade: true, rules: false };
-try { save = { ...save, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch { /* private window */ }
-function keep() { try { localStorage.setItem(KEY, JSON.stringify(save)); } catch { /* not saved */ } }
+let save = { solved: {}, boards: {}, shade: true, rules: false }, browserSaves = true, cloud = null;
+try { save = { ...save, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch { browserSaves = false; }
+const waiting = new Map(); // account writes, one at a time per record
+function push(id) {
+  if (!cloud) return;
+  const w = waiting.get(id) || {};
+  waiting.set(id, w);
+  clearTimeout(w.timer);
+  w.timer = setTimeout(async () => {
+    if (w.busy) { push(id); return; }
+    w.busy = true;
+    const data = id === 'solved' ? { solved: save.solved } : { board: save.boards[id.slice(6)] || null };
+    try { await cloud.doc(id).set({ json: JSON.stringify(data) }); } catch { /* this browser still has it */ }
+    w.busy = false;
+  }, 1500);
+}
+function keep(id) {
+  try { localStorage.setItem(KEY, JSON.stringify(save)); browserSaves = true; } catch { browserSaves = false; }
+  if (id) push(id);
+}
+const better = (a, b) => (!a ? b : !b ? a : { ...(b.time < a.time ? b : a), title: a.title || b.title });
+async function connect() { // merge what the account has with what this browser has
+  try {
+    const [db, user] = await Promise.all([globalThis.claude?.use?.('db'), globalThis.claude?.use?.('user')]);
+    if (!db || !user) return;
+    const mine = db.collection(`data/users/${await user.id()}`), got = await mine.get();
+    if (got.metadata?.fromCache) return;
+    const there = {};
+    for (const d of got.docs) try { there[d.id] = JSON.parse(d.data().json); } catch { /* skip a damaged record */ }
+    cloud = mine;
+    let news = false;
+    const before = JSON.stringify(save.solved), theirs = there.solved?.solved || {};
+    for (const id of new Set([...Object.keys(theirs), ...Object.keys(save.solved)])) save.solved[id] = better(save.solved[id], theirs[id]);
+    if (JSON.stringify(save.solved) !== before) news = true;
+    if (JSON.stringify(save.solved) !== JSON.stringify(theirs)) push('solved');
+    for (const [k, v] of Object.entries(there)) if (k.startsWith('board-') && v.board && (v.board.when || 0) > (save.boards[k.slice(6)]?.when || 0)) { save.boards[k.slice(6)] = v.board; news = true; }
+    for (const [id, b] of Object.entries(save.boards)) if ((b.when || 0) > (there[`board-${id}`]?.board?.when || 0)) push(`board-${id}`);
+    keep();
+    if (!run) { if ($('.home')) home(); } else if (news && !run.touched) { const cs = run.cs; clearInterval(run.tick); run = null; play(cs); }
+  } catch { /* not signed in, or not in Claude: this browser still saves */ }
+}
 
 // ---------- new cases from a seed ----------
 const dress = (p, tierId, seed) => p && { ...p, id: `new-${tierId}-${seed}`, title: `Case ${seed}`, intro: `It happened at ${THEMES[p.theme].place}. ${p.people.at(-1).name} is dead, and nobody else has looked at this file before you.` };
@@ -80,8 +121,11 @@ function roomLabels(cs) { // a plate on the wall above the widest stretch of eac
 // ---------- front page ----------
 function home() {
   stop();
-  const next = cases.find((c) => !save.solved[c.id]), done = cases.filter((c) => save.solved[c.id]).length;
-  const started = next && save.boards[next.id]?.at?.some((x) => x !== null);
+  const begun = (id) => save.boards[id]?.at?.some((x) => x !== null) || Object.keys(save.boards[id]?.pen || {}).length || save.boards[id]?.x?.length;
+  const next = cases.find((c) => !save.solved[c.id] && begun(c.id)) || cases.find((c) => !save.solved[c.id]), done = cases.filter((c) => save.solved[c.id]).length;
+  const started = next && begun(next.id);
+  const made = [...new Set([...Object.keys(save.solved), ...Object.keys(save.boards)])].filter((id) => id.startsWith('new-') && (save.solved[id] || begun(id))).reverse().slice(0, 12);
+  const where = cloud ? 'Progress is saved to your Claude account.' : browserSaves ? 'Progress is saved in this browser.' : 'This browser isn’t letting the game save. Your progress will be lost when you close it.';
   app.innerHTML = `<main class="home">
     <section class="pitch">
       <h1>Standing <br>Alibi</h1>
@@ -93,14 +137,16 @@ function home() {
         <div><label for="lvl">Level</label><select id="lvl">${TIERS.map((t) => `<option value="${t.id}">${t.name}</option>`).join('')}</select><button>Make a new case</button></div>
         <p class="status" role="status"></p>
       </form>
+      ${made.length ? `<div class="made"><h2>Cases you’ve made</h2><ul>${made.map((id) => { const [, t, seed] = id.split('-'), s = save.solved[id]; return `<li><a href="#${id}">Case ${seed}</a> ${TIERS[t - 1]?.name || ''}, ${s ? `solved in ${clock(s.time)}` : 'in progress'}</li>`; }).join('')}</ul></div>` : ''}
       <p class="links"><button class="text" data-rules>How to play</button><span>${done} of ${cases.length} solved</span></p>
+      <p class="saved">${where}</p>
     </section>
     <section class="building" aria-label="Cases">
       <div class="roof" aria-hidden="true"><i></i><i></i></div>
       ${[...TIERS].reverse().map((t) => `<div class="storey"><div class="sign"><h2>${t.name}</h2><p>${t.note}</p></div>
         <ol>${cases.filter((c) => c.tier === t.id).map((c) => {
-    const s = save.solved[c.id], open = !s && save.boards[c.id]?.at?.some((x) => x !== null);
-    return `<li><a href="#${c.id}" class="window${s ? ' lit' : ''}${open ? ' ajar' : ''}"><span class="pane">${thumb(c, s)}</span><span class="name">${esc(c.title)}</span>${s ? `<span class="sr">Solved in ${clock(s.time)}</span>` : open ? '<span class="sr">In progress</span>' : ''}</a></li>`;
+    const s = save.solved[c.id], open = begun(c.id) && (!s || save.boards[c.id].replay);
+    return `<li><a href="#${c.id}" class="window${s ? ' lit' : ''}${open ? ' ajar' : ''}"><span class="pane">${thumb(c, s)}</span><span class="name">${esc(c.title)}</span>${s || open ? `<span class="state">${s ? `<span class="sr">Solved in</span> ✓ ${clock(s.time)}` : ''}${s && open ? ', ' : ''}${open ? (s ? 'replaying' : 'In progress') : ''}</span>` : ''}</a></li>`;
   }).join('')}</ol></div>`).join('')}
     </section></main>`;
   $('[data-rules]').onclick = () => rules();
@@ -148,19 +194,27 @@ function rules() {
 let ready = null, run = null;
 function stop() { if (run) { stash(); clearInterval(run.tick); run = null; } }
 function stash() {
-  const { cs, S } = run;
-  save.boards[cs.id] = { at: S.at, x: S.x, pen: S.pen, time: run.time, help: run.help };
+  const { cs, S } = run, was = save.boards[cs.id];
+  if (run.done && !run.won) return; // looking at a finished case changes nothing
+  // a true copy: the live board must never share arrays with the saved one
+  const b = { ...JSON.parse(JSON.stringify({ at: S.at, x: S.x, pen: S.pen })), time: run.time, help: run.help, replay: run.replay && !run.done };
+  if (!run.touched && !was) return;
+  if (was && JSON.stringify({ ...was, when: 0 }) === JSON.stringify({ ...b, when: 0 })) return;
+  save.boards[cs.id] = { ...b, when: Date.now() };
   const made = Object.keys(save.boards).filter((k) => k.startsWith('new-'));
   if (made.length > 20) delete save.boards[made[0]];
-  keep();
+  keep(`board-${cs.id}`);
 }
 
 function play(cs) {
   stop();
   const n = cs.n, V = n - 1, G = compile(cs), tier = TIERS[cs.tier - 1], b = save.boards[cs.id];
   const fresh = () => ({ at: Array(n).fill(null), x: [], pen: {} });
-  run = { cs, S: b?.at?.length === n ? { at: b.at, x: b.x, pen: b.pen } : fresh(), time: b?.time || 0, help: b?.help || 0, done: false };
-  if (run.S.at.every((c, p) => c === cs.solution[p])) Object.assign(run, { S: fresh(), time: 0, help: 0 });
+  const won = save.solved[cs.id], right = b?.at?.length === n && b.at.every((c, p) => c === cs.solution[p]);
+  const some = b?.at?.length === n && (b.at.some((c) => c !== null) || b.x?.length || Object.keys(b.pen || {}).length);
+  const review = won && (right || !(b?.replay || some)); // solved and not being replayed: show the answer
+  run = review ? { cs, S: { ...fresh(), at: [...cs.solution] }, time: won.time, help: won.help, done: true }
+    : { cs, S: b?.at?.length === n && !right ? JSON.parse(JSON.stringify({ at: b.at, x: b.x, pen: b.pen })) : fresh(), time: right ? 0 : b?.time || 0, help: right ? 0 : b?.help || 0, done: false, replay: !!won };
   let who = 0, tool = 'pen', focus = 0, undo = [], redo = [], drag = null, held = null, lit = null, hinting = false;
   const me = run, name = (p) => cs.people[p].name, objAt = {};
   for (const k in cs.objects) for (const c of cs.objects[k]) objAt[c] = k;
@@ -195,6 +249,7 @@ function play(cs) {
     </section>
     <section class="file">
       <p class="intro">${esc(cs.intro)}</p>
+      <div class="done"></div>
       ${cs.liar ? '<p class="perjury">One of these statements is false: the culprit’s. Everyone else is telling the truth, and so are the scene notes.</p>' : ''}
       <ul class="cast">${cs.people.map((p, i) => {
     const wears = [p.hat && 'hat', p.glasses && 'glasses'].filter(Boolean).join(', ');
@@ -224,7 +279,9 @@ function play(cs) {
       const d = `M${x + 30} ${y + 34}l40 40m0 -40l-40 40`; // lighter over furniture, so you can still see what it is
       m += `<g opacity="${solid(c) ? 0.72 : 1}"><path d="${d}" stroke="#fff" stroke-width="16" stroke-linecap="round"/><path d="${d}" stroke="#c22f1c" stroke-width="8.500" stroke-linecap="round"/></g>`;
     }
-    if (lit) for (const c of lit) m += `<rect x="${(c % n) * 100 + 7}" y="${Math.floor(c / n) * 100 + 7}" width="86" height="86" rx="8" fill="none" stroke="#c22f1c" stroke-width="7" stroke-dasharray="14 9"/>`;
+    const mark1 = (c, col, dash) => `<rect x="${(c % n) * 100 + 7}" y="${Math.floor(c / n) * 100 + 7}" width="86" height="86" rx="8" fill="none" stroke="${col}" stroke-width="7" stroke-dasharray="${dash}"/>`;
+    for (const c of lit?.yes || []) m += mark1(c, '#fff', 'none') + mark1(c, '#17833f', '20 7');
+    for (const c of lit?.no || []) m += mark1(c, '#c22f1c', '14 9');
     $('.marks').innerHTML = m;
     let t = '';
     // every person has their own corner of the square, so marks never jump about
@@ -249,15 +306,16 @@ function play(cs) {
     app.querySelectorAll('[data-q]').forEach((el) => { const p = +el.dataset.q; el.setAttribute('aria-pressed', p === who); el.classList.toggle('placed', S.at[p] !== null); });
     $('.strip p').innerHTML = `<b>${name(who)}</b> ${$(`[data-p="${who}"] .says`).innerHTML}`;
     app.querySelectorAll('[data-tool]').forEach((el) => { el.setAttribute('aria-pressed', el.dataset.tool === tool); });
-    $('[data-do=undo]').disabled = !undo.length; $('[data-do=redo]').disabled = !redo.length;
+    $('[data-do=undo]').disabled = !undo.length || run.done; $('[data-do=redo]').disabled = !redo.length || run.done;
     const hb = $('[data-do=hint]'); hb.textContent = hinting ? 'Hide hint' : 'Hint'; hb.setAttribute('aria-expanded', hinting);
-    $('.accuse').disabled = S.at.includes(null) || run.done;
+    $('.accuse').disabled = S.at.includes(null); $('.accuse').hidden = run.done;
+    for (const k of ['clear', 'hint']) $(`[data-do=${k}]`).disabled = run.done;
   }
   const snap = () => JSON.stringify(run.S);
   function change(f) {
     if (run.done) return;
     const before = snap(); f(run.S);
-    if (snap() !== before) { undo.push(before); redo = []; closeHint(); stash(); }
+    if (snap() !== before) { run.touched = true; undo.push(before); redo = []; closeHint(); stash(); }
     draw();
   }
   const pick = (p) => { who = p; draw(); };
@@ -369,26 +427,25 @@ function play(cs) {
     if (hintReady && box.hidden) { box.hidden = false; lit = hintLit; box.scrollIntoView({ block: 'nearest' }); return; }
     const S = run.S, wrong = S.at.map((c, p) => p).filter((p) => S.at[p] !== null && S.at[p] !== cs.solution[p]);
     lit = null;
-    run.help++; stash();
+    run.help++; run.touched = true; stash();
     const show = (html) => { box.innerHTML = html; box.scrollIntoView({ block: 'nearest', behavior: calm() ? 'auto' : 'smooth' }); };
     if (wrong.length) {
       show(`<h2>Something’s off</h2><p>${wrong.length === 1 ? 'One person is' : `${wrong.length} people are`} in the wrong place.</p><button data-h>Show me who</button>`);
-      $('[data-h]', box).onclick = () => { lit = wrong.map((p) => S.at[p]); draw(); $('p', box).textContent = `Check ${wrong.map(name).join(' and ')} again.`; $('[data-h]', box).remove(); };
+      $('[data-h]', box).onclick = () => { lit = { no: wrong.map((p) => S.at[p]) }; draw(); $('p', box).textContent = `Check ${wrong.map(name).join(' and ')} again.`; $('[data-h]', box).remove(); };
       return;
     }
     const nx = nextPlacement(G, S.at, tier);
     if (!nx) { show('<p>Everyone is placed. Name the culprit when you’re ready.</p>'); return; }
-    const steps = nx.steps, use = [...new Set(steps.filter((s) => s.clue !== undefined).map((s) => s.clue))];
+    const steps = explain(G, nx.path, nx.start), use = [...new Set(steps.filter((s) => s.clue !== undefined).map((s) => s.clue))];
     const src = use.slice(0, 3).map((i) => (isNote(cs, cs.clues[i]) ? `the note “${esc(clueText(cs, cs.clues[i]))}”` : `${name(cs.clues[i].p)}’s statement`)).filter((t, i, a) => a.indexOf(t) === i);
     show(`<h2>Look at ${name(nx.person)}</h2><p>You have enough to place ${name(nx.person)} next. ${src.length ? `Start with ${src.length > 1 ? src.slice(0, -1).join(', ') + ' and ' + src.at(-1) : src[0]}.` : 'Look at which rows and columns are still free.'}</p>${steps.length ? '<button data-h>Explain the reasoning</button>' : ''}`);
     const btn = $('[data-h]', box);
     if (!btn) return;
     let i = 0;
     const step = () => {
-      const s = steps[i], end = i === steps.length - 1;
-      lit = end ? [nx.cell] : [...new Set(s.cut.flatMap((c) => c[1]))];
-      const whom = s.cut.map(([p, cells]) => `${name(p)} loses ${cells.length}`).join(', ');
-      show(`<h2>Placing ${name(nx.person)}: step ${i + 1} of ${steps.length}</h2><p>${esc(s.text)}</p>${end ? '' : `<p class="small">Outlined: squares ruled out here. ${whom}.</p>`}<div class="row">${i ? '<button data-b>Back</button>' : ''}${end ? `<button data-e>Place ${name(nx.person)}</button>` : '<button data-f>Next step</button>'}</div>`);
+      const s = steps[i], end = i === steps.length - 1, star = end ? nx.person : +s.points[0][0], no = s.cut.find(([p]) => p === star)?.[1] || [];
+      lit = { yes: s.open[star] || [nx.cell], no: no.length <= 15 ? no : [] };
+      show(`<h2>${esc(s.title)}</h2><p class="small">Placing ${name(nx.person)}, step ${i + 1} of ${steps.length}</p>${stepBody(s)}<p class="small">Outlined in green: where ${name(star)} could still be.${lit.no.length ? ` In red: what this step rules out for ${name(star)}.` : ''}</p><div class="row">${i ? '<button data-b>Back</button>' : ''}${end ? `<button data-e>Place ${name(nx.person)}</button>` : '<button data-f>Next step</button>'}</div>`);
       draw();
       if ($('[data-b]', box)) $('[data-b]', box).onclick = () => { i--; step(); };
       if ($('[data-f]', box)) $('[data-f]', box).onclick = () => { i++; step(); };
@@ -415,20 +472,65 @@ function play(cs) {
       box.scrollIntoView({ block: 'nearest' });
       return;
     }
-    run.done = true; clearInterval(run.tick);
-    const old = save.solved[cs.id];
-    if (!old || run.time < old.time) save.solved[cs.id] = { time: run.time, help: run.help };
-    stash(); draw();
-    const c = cs.people[cs.culprit], room = cs.roomNames[G.room[at[V]]], ix = cases.findIndex((x) => x.id === cs.id), nextCase = ix >= 0 ? cases[ix + 1] : null;
+    run.done = run.won = true; clearInterval(run.tick);
+    const old = save.solved[cs.id], record = !old || run.time < old.time;
+    if (record) { save.solved[cs.id] = { time: run.time, help: run.help }; keep('solved'); }
+    stash(); draw(); finished();
+    const ix = cases.findIndex((x) => x.id === cs.id), nextCase = ix >= 0 ? cases[ix + 1] : null, c = cs.people[cs.culprit];
     const d = dialog(`<div class="verdict"><div class="mug">${portrait(c)}</div><h2>${c.name} did it.</h2>
-      <p>${c.name} was the only person with ${name(V)} in the ${esc(room)}. ${cs.liar ? `“${esc(clueText(cs, cs.clues[cs.culprit]))}” was the lie.` : 'Everyone told you the truth. Nobody told you the whole of it.'}</p>
-      <p>Solved in ${clock(run.time)}${run.help ? ` with ${run.help} hint${run.help > 1 ? 's' : ''}` : ' without a hint'}.</p>
-      <div class="row">${nextCase ? `<a class="go" href="#${nextCase.id}" data-close>Next case: ${esc(nextCase.title)}</a>` : '<a class="go" href="#" data-close>All cases</a>'}<button data-full>Read the full reasoning</button></div></div>`);
-    $('[data-full]', d).onclick = () => {
-      d.close();
-      const steps = explain(G, solve(G, tier).path);
-      dialog(`<h2>${esc(cs.title)}: one way through</h2><ol class="steps">${steps.map((s) => `<li>${esc(s.text)}</li>`).join('')}</ol><button data-close>Close</button>`, 'rules');
+      <p>${verdict()} ${cs.liar ? '' : 'Everyone told you the truth. Nobody told you the whole of it.'}</p>
+      <p>Solved in ${clock(run.time)}${hints(run.help)}.${old ? (record ? ` That beats your best of ${clock(old.time)}.` : ` Your best is ${clock(old.time)}.`) : ''}</p>
+      <div class="row">${nextCase ? `<a class="go" href="#${nextCase.id}" data-close>Next case: ${esc(nextCase.title)}</a>` : '<a class="go" href="#" data-close>All cases</a>'}<button data-full>See how to solve it</button><button data-again>Play again</button></div></div>`);
+    $('[data-full]', d).onclick = () => { d.close(); walkthrough(); };
+    $('[data-again]', d).onclick = () => { d.close(); again(); };
+  }
+  const hints = (k) => (k ? ` with ${k} hint${k > 1 ? 's' : ''}` : ' without a hint');
+  const verdict = () => `${name(cs.culprit)} was the only person with ${name(V)} in ${esc(roomName(cs.roomNames[G.room[cs.solution[V]]]))}.${cs.liar ? ` “${esc(clueText(cs, cs.clues[cs.culprit]))}” was the lie.` : ''}`;
+  function again() { // a clean board; the solved window and best time stay
+    clearInterval(me.tick); run = null;
+    save.boards[cs.id] = { ...fresh(), time: 0, help: 0, replay: true, when: Date.now() };
+    keep(`board-${cs.id}`);
+    play(cs); scrollTo(0, 0);
+  }
+  function finished() { // the note above the statements
+    const s = save.solved[cs.id], box = $('.done');
+    if (run.done && s) {
+      box.innerHTML = `<h2>Solved: ${name(cs.culprit)} did it</h2><p>${verdict()} Your best time is ${clock(s.time)}${hints(s.help)}.</p><div class="row"><button data-again>Play again</button><button data-full>See how to solve it</button></div>`;
+      $('[data-again]', box).onclick = again; $('[data-full]', box).onclick = walkthrough;
+    } else if (run.replay) box.innerHTML = `<p>You’ve solved this one before. Your best time is ${clock(s.time)}${hints(s.help)}.</p><div class="row"><button data-stop>Stop replaying and show the answer</button></div>`;
+    const stopB = $('[data-stop]', box);
+    if (stopB) stopB.onclick = () => { clearInterval(me.tick); run = null; save.boards[cs.id] = { ...fresh(), time: 0, help: 0, when: Date.now() }; keep(`board-${cs.id}`); play(cs); };
+  }
+
+  // ---------- the whole solution, one illustrated step at a time ----------
+  const stepBody = (s) => `<p>${esc(s.text)}</p>${s.chain ? `<ol class="chain">${s.chain.map((t) => `<li>${esc(t)}</li>`).join('')}</ol><p>${esc(s.after)}</p>` : ''}<ul class="points">${s.points.map(([p, t]) => `<li${s.found.some((f) => f[0] === p) ? ' class="found"' : ''}>${esc(t)}</li>`).join('')}</ul>${s.also ? `<p class="small">Others with fewer possible squares now: ${esc(s.also)}.</p>` : ''}`;
+  function walkthrough() {
+    const steps = explain(G, solve(G, tier).path, G.start, true), u = 100, all = n * u;
+    const spot = (c) => [(c % n) * u, Math.floor(c / n) * u];
+    const over = (s, star) => {
+      const at = s.at.map((c, p) => {
+        if (c === null) return '';
+        const [x, y] = spot(c), now = s.found.some((f) => f[0] === p);
+        return `<circle cx="${x + 50}" cy="${y + 50}" r="42" fill="${now ? '#17833f' : p === V ? '#a8281a' : '#1f2a4d'}" stroke="#fff" stroke-width="6"/><text x="${x + 50}" y="${y + 69}" font-size="54" fill="#fff" text-anchor="middle">${name(p)[0]}</text>`;
+      }).join('');
+      const no = (s.cut.find(([p]) => p === star)?.[1] || []).map((c) => { const [x, y] = spot(c); return `M${x + 30} ${y + 30}l40 40m0 -40l-40 40`; }).join('');
+      const yes = (s.open[star] || []).filter((c) => !s.at.includes(c)).map((c) => { const [x, y] = spot(c); return `<rect x="${x + 6}" y="${y + 6}" width="88" height="88" rx="10" fill="#2fb45f" fill-opacity=".55" stroke="#0f6b30" stroke-width="7"/><text x="${x + 50}" y="${y + 68}" font-size="50" fill="#fff" stroke="#0f6b30" stroke-width="7" paint-order="stroke" text-anchor="middle">${name(star)[0]}</text>`; }).join('');
+      return `<path d="${no}" stroke="#fff" stroke-width="17" stroke-linecap="round"/><path d="${no}" stroke="#c22f1c" stroke-width="9" stroke-linecap="round"/>${yes}${at}`;
     };
+    const base = `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><symbol id="base" viewBox="${-M} ${-M} ${all + M + 12} ${all + M + 12}">${[...Array(n * n).keys()].map((c) => { const [x, y] = spot(c); return `<rect x="${x}" y="${y}" width="101" height="101" fill="${FLOORS[G.room[c]]}"/>`; }).join('')}<path d="${[...Array(n - 1).keys()].map((i) => `M${i * 100 + 100} 0V${all}M0 ${i * 100 + 100}H${all}`).join('')}" stroke="#1c1420" stroke-opacity=".25" stroke-width="2"/>${Object.entries(objAt).map(([c, k]) => { const [x, y] = spot(c); return `<use href="#o-${k}" x="${x + 10}" y="${y + 12}" width="80" height="80" opacity=".8"/>`; }).join('')}${walls(cs, 15)}${roomLabels(cs)}${[...Array(n).keys()].map((i) => `<text class="axis" x="${i * 100 + 50}" y="${-M * 0.48}" font-size="${M * 0.6}" text-anchor="middle">${i + 1}</text><text class="axis" x="${-M * 0.55}" y="${i * 100 + 50 + M * 0.2}" font-size="${M * 0.6}" text-anchor="middle">${i + 1}</text>`).join('')}</symbol></defs></svg>`;
+    const box = `${-M} ${-M} ${all + M + 12} ${all + M + 12}`, star0 = (s) => s.found[0]?.[0] ?? s.points[0][0];
+    const d = dialog(`${base}<h2 tabindex="-1" autofocus>How to solve ${esc(cs.title)}</h2>
+      <p>This is one way through, using only what you were told. Everyone starts out possibly anywhere they could stand. Each step narrows down where one or more people could be, until each has a single square left.</p>
+      <p>On the plans, <b class="ok">green squares</b> are where the chosen person could still be, and <b class="bad">red crosses</b> are squares that step rules out <b>for that person only</b>. Somebody else may still belong there, so if you’re following along on your own board, use pencil marks rather than crossing those squares off.</p>
+      <ol class="walk">${steps.map((s, i) => `<li data-i="${i}"><div class="fig"><svg viewBox="${box}" role="img" aria-label="Plan for step ${i + 1}"><use href="#base" x="${-M}" y="${-M}" width="${all + M + 12}" height="${all + M + 12}"/><g class="over">${over(s, star0(s))}</g></svg><div class="chips">Showing ${s.cut.length > 1 ? s.cut.map(([p]) => `<button data-star="${p}" aria-pressed="${p === star0(s)}">${name(p)}</button>`).join('') : name(star0(s))}</div></div><div><h3><span>${i + 1}.</span> ${esc(s.title)}</h3>${stepBody(s)}</div></li>`).join('')}</ol>
+      <div class="end"><h3>So who did it?</h3><p>Everyone is placed. ${verdict()} That makes ${name(cs.culprit)} the culprit.</p></div><button class="go" data-close>Close</button>`, 'walkthrough');
+    d.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-star]');
+      if (!b) return;
+      const li = b.closest('li');
+      li.querySelectorAll('[data-star]').forEach((x) => x.setAttribute('aria-pressed', x === b));
+      $('.over', li).innerHTML = over(steps[li.dataset.i], +b.dataset.star);
+    });
   }
 
   if (innerWidth <= 820) $('.tools').after($('.help')); // keep hints next to the board
@@ -441,8 +543,8 @@ function play(cs) {
   $('[data-rules]').onclick = () => rules();
   const time = $('time');
   time.textContent = clock(run.time);
-  run.tick = setInterval(() => { if (document.hidden || $('dialog')) return; me.time++; time.textContent = clock(me.time); if (me.time % 10 === 0) stash(); }, 1000);
-  draw();
+  run.tick = setInterval(() => { if (document.hidden || me.done || $('dialog')) return; me.time++; time.textContent = clock(me.time); if (me.time % 10 === 0) stash(); }, 1000);
+  draw(); finished();
   if (!save.rules) rules();
 }
 
@@ -467,3 +569,4 @@ function route() {
 }
 addEventListener('hashchange', route);
 route();
+connect();

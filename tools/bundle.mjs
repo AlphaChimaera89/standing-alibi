@@ -12,7 +12,8 @@ const worker = [
 const js = [
   `globalThis.WORKER_CODE = ${JSON.stringify(worker).replaceAll('</', '<\\/')};`,
   wrap('data/cases.js', 'cases'),
-  wrap('src/engine.js', 'compile, clueText, isNote, holds, solve, explain, nextPlacement, OBJECTS, cellTest, size'),
+  wrap('src/engine.js', 'compile, clueText, isNote, holds, solve, nextPlacement, OBJECTS, cellTest, size, apply, broken, place, cellsOf, lineBits, meets, inside, whereMask, peopleSet, roomName'),
+  wrap('src/explain.js', 'explain'),
   wrap('src/world.js', 'CAST, THEMES, TIERS, SUSPECTS, VICTIMS, ROOMS'),
   wrap('src/generate.js', 'makeCase'),
   wrap('src/art.js', 'ART, FLOORS, studio, floorDefs, face'),

@@ -51,8 +51,8 @@ export function cellsOf(G, D, p) {
   for (let w = 0; w < W; w++) for (let x = D[p * W + w]; x; x &= x - 1) out.push(w * 32 + 31 - Math.clz32(x & -x));
   return out;
 }
-const meets = (D, o, m) => { for (let w = 0; w < m.length; w++) if (D[o + w] & m[w]) return true; return false; };
-const inside = (D, o, m) => { for (let w = 0; w < m.length; w++) if (D[o + w] & ~m[w]) return false; return true; };
+export const meets = (D, o, m) => { for (let w = 0; w < m.length; w++) if (D[o + w] & m[w]) return true; return false; };
+export const inside = (D, o, m) => { for (let w = 0; w < m.length; w++) if (D[o + w] & ~m[w]) return false; return true; };
 export function size(G, D, p) { let n = 0; for (let w = 0, o = p * G.W; w < G.W; w++) n += pop(D[o + w]); return n; }
 
 // ---------- compile ----------
@@ -93,7 +93,7 @@ export function compile(puz, base) {
   return G;
 }
 
-function peopleSet(G, set) {
+export function peopleSet(G, set) {
   return G.everyone.filter((i) => set === 'all' || G.puz.people[i][set]);
 }
 
@@ -182,7 +182,7 @@ function relCon(G, cl, test) {
     },
   };
 }
-function lineBits(G, D, p, axis) {
+export function lineBits(G, D, p, axis) {
   const M = axis === 'row' ? G.rowM : G.colM, o = p * G.W;
   let s = 0;
   for (let i = 0; i < G.n; i++) if (meets(D, o, M[i])) s |= 1 << i;
@@ -223,7 +223,7 @@ function countCon(G, p, set, k) {
   });
   return { cost: 3, can: run(true), cannot: run(false) };
 }
-function whereMask(G, cl) {
+export function whereMask(G, cl) {
   if (cl.room !== undefined) return G.roomM[cl.room];
   const t = cl.act === 'on' ? (c) => G.obj[c] === cl.obj : (c) => G.near[c].some((d) => G.obj[d] === cl.obj);
   return maskOf(G.W, G.open.filter(t));
@@ -261,7 +261,7 @@ function liarCon(G, s, inner) {
   });
   const same = find(true), apart = find(false);
   return {
-    cost: inner.cost + 2, liar: true, who: [...new Set([...inner.who, s, V])],
+    cost: inner.cost + 2, liar: true, story: { inner, same, apart, s }, who: [...new Set([...inner.who, s, V])],
     can: (D) => (inner.can(D) && apart(D)) || (inner.cannot(D) && same(D)),
   };
 }
@@ -269,7 +269,7 @@ function liarCon(G, s, inner) {
 // ---------- techniques ----------
 // A move is a small array: [kind, ...args]. apply() runs it on D in place and
 // returns null (nothing learned) or [[person, removed squares as words]].
-function place(G, D, q, c, out) {
+export function place(G, D, q, c, out) {
   const W = G.W, e = G.excl[c];
   for (let p = 0, i = 0; p < G.P; p++) for (let w = 0; w < W; w++, i++) out[i] = D[i] & e[w];
   for (let w = 0; w < W; w++) out[q * W + w] = 0;
@@ -497,7 +497,7 @@ export function nextPlacement(G, placed, opts) {
   const start = G.start.slice();
   placed.forEach((c, p) => { if (c !== null) place(G, start.slice(), p, c, start); });
   const first = placed.findIndex((c, p) => c === null && size(G, start, p) === 1);
-  if (first >= 0) return { person: first, cell: cellsOf(G, start, first)[0], steps: [] };
+  if (first >= 0) return { person: first, cell: cellsOf(G, start, first)[0], path: [], start };
   const s = solve(G, { ...opts, start, trim: false });
   if (!s.ok) return null;
   const reach = (path, want) => {
@@ -516,7 +516,7 @@ export function nextPlacement(G, placed, opts) {
     const t = path.filter((_, j) => j !== i);
     if (reach(t, person)) path = t;
   }
-  return { person, cell: cellsOf(G, s.D, person)[0], steps: explain(G, path, start) };
+  return { person, cell: cellsOf(G, s.D, person)[0], path, start };
 }
 
 // ---------- truth check on a finished board ----------
@@ -527,13 +527,13 @@ export function holds(G, con, sol) {
 }
 
 // ---------- words ----------
-const cap = (s) => s[0].toUpperCase() + s.slice(1);
+export const roomName = (r) => (/^(Studio|First)/.test(r) ? r : `the ${r}`);
 export const isNote = (puz, cl) => cl.p === undefined || cl.p === puz.people.length - 1;
 export function clueText(puz, cl) {
   if (cl.p === puz.people.length - 1) { // evidence about the victim
     return clueText(puz, { ...cl, p: -1 }).replace('I was', `${puz.people[cl.p].name} was found`).replace(' I forget which.', '');
   }
-  const nm = (i) => puz.people[i].name, rm = (i) => 'the ' + puz.roomNames[i];
+  const nm = (i) => puz.people[i].name, rm = (i) => roomName(puz.roomNames[i]);
   const ob = (o) => OBJECTS[o].name;
   switch (cl.t) {
     case 'in': return `I was in ${rm(cl.room)}.`;
@@ -568,78 +568,4 @@ export function clueText(puz, cl) {
     }
   }
   return '';
-}
-
-const list = (a) => (a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]);
-export const at = (G, c) => `row ${Math.floor(c / G.n) + 1}, column ${(c % G.n) + 1}`;
-const lineName = (ax) => (ax === 'row' ? 'row' : 'column');
-
-// Replay a path and describe each step for hints and the full solution.
-export function explain(G, path, start = G.start) {
-  const D = start.slice(), out = [], N = (p) => G.puz.people[p].name;
-  const placed = new Set();
-  for (let p = 0; p < G.P; p++) if (size(G, D, p) === 1) placed.add(p);
-  for (const [, mv] of path) {
-    const s = describe(G, D, mv, N);
-    const res = apply(G, D, mv);
-    if (!res) continue;
-    const cut = res.map(([p, gone]) => [p, cellsOf(G, gone, 0)]);
-    const found = [];
-    for (const [p] of cut) if (size(G, D, p) === 1 && !placed.has(p)) { placed.add(p); found.push([p, cellsOf(G, D, p)[0]]); }
-    if (mv[0] === 'place' && !found.length) continue; // just tidying the row and column
-    let text = s.text;
-    const few = s.people && mv[0] !== 'place' ? [...new Set(cut.map((x) => x[0]))].filter((p) => size(G, D, p) > 1 && size(G, D, p) <= 4) : [];
-    if (few.length) text += ` ${few.map((p) => `${N(p)} is down to ${NUM[size(G, D, p)]} squares`).join(', ')}.`;
-    if (found.length) text += ' ' + found.map(([p, c]) => `That leaves ${N(p)} only ${at(G, c)}.`).join(' ');
-    out.push({ text, people: s.people, clue: s.clue, cut, found, kind: mv[0] });
-  }
-  return out;
-}
-
-function describe(G, D, mv, N) {
-  const [kind, a, b, c] = mv;
-  const lines = (ix, ax) => `${lineName(ax)}${ix.length > 1 ? 's' : ''} ${list(ix.map((i) => i + 1))}`;
-  if (kind === 'place') return { text: `${N(a)} is settled, so nobody else can use that row or column.`, people: [a] };
-  if (kind === 'clue') {
-    const con = G.cons[a];
-    if (con.victim) return { text: `${N(G.V)} was found with exactly one other person in the room. Squares that would break that rule are out.`, people: [G.V] };
-    const cl = con.clue, q = `“${clueText(G.puz, cl)}”`;
-    if (isNote(G.puz, cl)) return { text: `Scene note: ${q} Squares that would break it are out.`, people: [], clue: a };
-    if (con.liar) return { text: `${N(cl.p)} says ${q} That must be true if ${N(cl.p)} is innocent, and false if ${N(cl.p)} is the one with ${N(G.V)}. Squares that fit neither story are out.`, people: [cl.p], clue: a };
-    if (con.cellMask) return { text: `${N(cl.p)} says ${q} Cross off every square that doesn’t fit.`, people: [cl.p], clue: a };
-    return { text: `${N(cl.p)} says ${q} Compare that with the squares still open: any that would make it impossible are out.`, people: [cl.p], clue: a };
-  }
-  if (kind === 'hidden') {
-    const m = linesMask(G, b, a.reduce((s, i) => s | 1 << i, 0)), ps = G.everyone.filter((p) => meets(D, p * G.W, m));
-    return { text: a.length === 1 ? `Someone has to be in ${lines(a, b)}, and only ${list(ps.map(N))} can be.` : `${cap(lines(a, b))} can only be filled by ${list(ps.map(N))}, so they must be there and nowhere else.`, people: ps };
-  }
-  if (kind === 'naked') {
-    let bits = 0;
-    for (const p of a) bits |= lineBits(G, D, p, b);
-    const ix = [...Array(G.n).keys()].filter((i) => bits >> i & 1);
-    return { text: a.length === 1 ? `Every square left for ${N(a[0])} is in ${lines(ix, b)}, so nobody else can be there.` : `${list(a.map(N))} must share ${lines(ix, b)} between them, so nobody else can be there.`, people: a };
-  }
-  if (kind === 'block') return { text: `Some squares would cut off every spot ${N(a)} has left. Nobody can stand on those.`, people: [a] };
-  if (kind === 'blockline') return { text: `Someone has to be in ${lineName(a)} ${b + 1}. Any square that would leave that ${lineName(a)} with nobody is out.`, people: [] };
-  // suppose
-  const T = new Int32Array(G.W * G.P), bits = [];
-  place(G, D, a, b, T);
-  for (const m of c) {
-    const d = describe(G, T, m, N), r = apply(G, T, m);
-    if (!r) continue;
-    const f = r.map((x) => x[0]).filter((p) => size(G, T, p) === 1);
-    bits.push(d.text + (f.length ? ' ' + f.map((p) => `${N(p)} would have to be at ${at(G, cellsOf(G, T, p)[0])}.`).join(' ') : ''));
-  }
-  const w = broken(G, T);
-  let end;
-  if (w.person !== undefined) end = `${N(w.person)} would have nowhere to go.`;
-  else if (w.axis) end = `nobody could be in ${lineName(w.axis)} ${w.i + 1}.`;
-  else {
-    const con = G.cons[w.con];
-    end = con.victim ? `${N(G.V)} could not be with exactly one other person.`
-      : isNote(G.puz, con.clue) ? `the scene note “${clueText(G.puz, con.clue)}” would fail.`
-        : con.liar ? `${N(con.clue.p)}’s statement would fit neither an innocent person nor the culprit.`
-          : `${N(con.clue.p)}’s statement “${clueText(G.puz, con.clue)}” could not be true.`;
-  }
-  return { text: `Suppose ${N(a)} stood at ${at(G, b)}. ${bits.join(' ')}${bits.length ? ' Then ' : ' At once, '}${end} So ${N(a)} was not there.`, people: [a], chain: true };
 }

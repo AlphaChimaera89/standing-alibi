@@ -3,7 +3,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import cases from '../data/cases.js';
-import { compile, solve, explain } from '../src/engine.js';
+import { compile, solve } from '../src/engine.js';
+import { explain } from '../src/explain.js';
 import { TIERS, THEMES } from '../src/world.js';
 
 const STAND = ['chair', 'rug', 'bunk'];
@@ -141,6 +142,12 @@ for (const c of cases) test(`${c.id} ${c.title}: exactly one answer, reachable w
   const t = TIERS[c.tier - 1], G = compile(c), s = solve(G, t);
   assert.ok(s.ok);
   assert.ok(s.score >= t.min);
-  const found = new Map(explain(G, s.path).flatMap((e) => e.found));
+  const steps = explain(G, s.path, G.start, true), found = new Map(steps.flatMap((e) => e.found));
+  assert.equal(found.size, c.n); // the explanation places everyone
+  for (const e of steps) {
+    assert.ok(e.title && e.text && e.points.length);
+    for (const t of [e.text, e.chain || '', e.after || '', ...e.points.map((x) => x[1])].flat()) assert.doesNotMatch(t, /undefined|NaN|  |\bno squares|only  |: and/);
+    for (const [p, cells] of e.cut) assert.ok(!cells.includes(c.solution[p])); // never rules out the truth
+  }
   c.solution.forEach((cell, p) => { if (found.has(p)) assert.equal(found.get(p), cell); });
 });
