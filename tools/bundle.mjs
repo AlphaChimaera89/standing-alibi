@@ -21,6 +21,7 @@ const js = [
 ].join('\n');
 const css = read('src/style.css').replace(/url\('\.\.\/(assets\/[^']+)'\)/g, (_, f) => `url(data:font/woff2;base64,${readFileSync(new URL(f, root)).toString('base64')})`);
 const html = read('index.html')
+  .replace(/^<(link rel="(canonical|manifest|apple-touch-icon)"|meta (property="og:|name="twitter:)).*\n/gm, '') // only for the website
   .replace('<link rel="stylesheet" href="src/style.css">', () => `<style>\n${css}</style>`)
   .replace('<script type="module" src="src/app.js"></script>', () => `<script type="module">\n${js}</script>`);
 mkdirSync(new URL('dist/', root), { recursive: true });

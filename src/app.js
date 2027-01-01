@@ -138,7 +138,7 @@ function home() {
         <p class="status" role="status"></p>
       </form>
       ${made.length ? `<div class="made"><h2>Cases you’ve made</h2><ul>${made.map((id) => { const [, t, seed] = id.split('-'), s = save.solved[id]; return `<li><a href="#${id}">Case ${seed}</a> ${TIERS[t - 1]?.name || ''}, ${s ? `solved in ${clock(s.time)}` : 'in progress'}</li>`; }).join('')}</ul></div>` : ''}
-      <p class="links"><button class="text" data-rules>How to play</button><span>${done} of ${cases.length} solved</span></p>
+      <p class="links"><button class="text" data-rules>How to play</button>${shareButton('Share the game')}<span>${done} of ${cases.length} solved</span></p>
       <p class="saved">${where}</p>
     </section>
     <section class="building" aria-label="Cases">
@@ -149,13 +149,26 @@ function home() {
     return `<li><a href="#${c.id}" class="window${s ? ' lit' : ''}${open ? ' ajar' : ''}"><span class="pane">${thumb(c, s)}</span><span class="name">${esc(c.title)}</span>${s || open ? `<span class="state">${s ? `<span class="sr">Solved in</span> ✓ ${clock(s.time)}` : ''}${s && open ? ', ' : ''}${open ? (s ? 'replaying' : 'In progress') : ''}</span>` : ''}</a></li>`;
   }).join('')}</ol></div>`).join('')}
     </section></main>`;
-  $('[data-rules]').onclick = () => rules();
+  $('[data-rules]').onclick = () => rules(); wireShare('Standing Alibi');
   $('.fresh').onsubmit = async (e) => {
     e.preventDefault();
     const t = +$('#lvl').value, out = $('.fresh .status'), btn = $('.fresh button');
     btn.disabled = true;
     const cs = await make(t, 10000 + Math.floor(Math.random() * 9e6), true, (i) => { if (out.isConnected) out.textContent = `Drawing floor plans and checking alibis. Attempt ${i}.${t > 3 ? ' Big boards can take a minute.' : ''}`; });
     if (cs && out.isConnected) { ready = cs; location.hash = cs.id; }
+  };
+}
+
+// Sharing only makes sense where the address bar holds a link anyone can open.
+const canShare = !globalThis.claude && /^https?:/.test(location.protocol);
+const shareButton = (t) => (canShare ? `<button class="text" data-share>${t}</button>` : '');
+function wireShare(what) {
+  const b = $('[data-share]');
+  if (b) b.onclick = async () => {
+    const url = location.href.replace(/#$/, ''), was = b.textContent;
+    if (navigator.share && matchMedia('(hover: none)').matches) { try { await navigator.share({ title: what, url }); } catch { /* closed */ } return; }
+    try { await navigator.clipboard.writeText(url); b.textContent = 'Link copied'; } catch { b.textContent = url; return; }
+    setTimeout(() => { if (b.isConnected) b.textContent = was; }, 2200);
   };
 }
 
@@ -224,7 +237,7 @@ function play(cs) {
   const roomAt = (c) => cs.rooms[Math.floor(c / n)]?.[c % n];
 
   app.innerHTML = `<main class="case${n > 8 ? ' big' : ''}">
-    <header><a href="#" class="back">All cases</a><div><h1>${esc(cs.title)}</h1><p>${tier.name}</p></div><time aria-label="Time taken">0:00</time><button class="text" data-rules>How to play</button></header>
+    <header><a href="#" class="back">All cases</a><div><h1>${esc(cs.title)}</h1><p>${tier.name}</p></div><time aria-label="Time taken">0:00</time>${shareButton('Share this case')}<button class="text" data-rules>How to play</button></header>
     <section class="plan">
       <div class="frame"><svg class="board" viewBox="${-M} ${-M} ${n * 100 + M + 12} ${n * 100 + M + 12}" role="group" aria-label="Floor plan">${floorDefs(cs.floors)}
         ${[...Array(n).keys()].map((i) => `<text class="axis" x="${i * 100 + 50}" y="${-M * 0.48}" font-size="${M * 0.58}" text-anchor="middle">${i + 1}</text><text class="axis" x="${-M * 0.55}" y="${i * 100 + 50 + M * 0.2}" font-size="${M * 0.58}" text-anchor="middle">${i + 1}</text>`).join('')}
@@ -540,7 +553,7 @@ function play(cs) {
   app.querySelectorAll('[data-do]').forEach((el) => { el.onclick = () => act(el.dataset.do); });
   $('.opt input').onchange = (e) => { save.shade = e.target.checked; keep(); draw(); };
   $('.accuse').onclick = accuse;
-  $('[data-rules]').onclick = () => rules();
+  $('[data-rules]').onclick = () => rules(); wireShare(`Standing Alibi: ${cs.title}`);
   const time = $('time');
   time.textContent = clock(run.time);
   run.tick = setInterval(() => { if (document.hidden || me.done || $('dialog')) return; me.time++; time.textContent = clock(me.time); if (me.time % 10 === 0) stash(); }, 1000);

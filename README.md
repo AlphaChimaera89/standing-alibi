@@ -1,5 +1,9 @@
 # Standing Alibi
 
+**[Play it in your browser](https://alphachimaera89.github.io/standing-alibi/)**. It's free, with nothing to install and no sign-up.
+
+![A floor plan with suspects placed on it](assets/preview.png)
+
 A deduction game about who stood where. Everyone says where they were. Place them all on the floor plan, and find out who was in the room with the victim.
 
 - 40 cases across five levels, from 5×5 to 12×12, set in eight places
@@ -10,11 +14,11 @@ A deduction game about who stood where. Everyone says where they were. Place the
 - Works on phones and computers, by mouse, touch or keyboard
 - No accounts, no tracking. Progress stays in your browser
 
-## Play it
+## Run your own copy
 
-On GitHub Pages: open **Settings**, then **Pages**, choose **Deploy from a branch**, pick `main` and `/ (root)`, and save. The game appears at `https://<your-username>.github.io/<repo-name>/` after a minute or two.
+The website is served by GitHub Pages from the `main` branch. To host a fork, open **Settings**, then **Pages**, choose **Deploy from a branch**, pick `main` and `/ (root)`, and save.
 
-On your computer: run `npm start` and open <http://localhost:8080>. (Opening `index.html` directly won't work, because browsers block modules from files. Run `npm run bundle` for a single file that does open directly.)
+On your computer, run `npm start` and open <http://localhost:8080>. Opening `index.html` directly won't work, because browsers block modules from files. `npm run bundle` makes a single file that does open directly.
 
 ## Controls
 
