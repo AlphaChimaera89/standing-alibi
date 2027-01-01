@@ -1,0 +1,20 @@
+// Packs the whole game into one HTML file that works offline: dist/standing-alibi.html
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+const root = new URL('../', import.meta.url), read = (f) => readFileSync(new URL(f, root), 'utf8');
+const strip = (s) => s.replace(/^import .*?;$/gm, '').replace(/^export default /m, 'const cases = ').replace(/^export /gm, '');
+const wrap = (f, names) => `const { ${names} } = (() => {\n${strip(read(f))}\nreturn { ${names} };\n})();`;
+const js = [
+  wrap('data/cases.js', 'cases'),
+  wrap('src/engine.js', 'compile, clueText, isNote, holds, solve, explain, nextPlacement, OBJECTS, cellTest'),
+  wrap('src/world.js', 'CAST, THEMES, TIERS'),
+  wrap('src/generate.js', 'makeCase'),
+  wrap('src/art.js', 'ART, FLOORS, patterns, face'),
+  strip(read('src/app.js')),
+].join('\n');
+const css = read('src/style.css').replace(/url\('\.\.\/(assets\/[^']+)'\)/g, (_, f) => `url(data:font/woff2;base64,${readFileSync(new URL(f, root)).toString('base64')})`);
+const html = read('index.html')
+  .replace('<link rel="stylesheet" href="src/style.css">', () => `<style>\n${css}</style>`)
+  .replace('<script type="module" src="src/app.js"></script>', () => `<script type="module">\n${js}</script>`);
+mkdirSync(new URL('dist/', root), { recursive: true });
+writeFileSync(new URL('dist/standing-alibi.html', root), html);
+console.log('dist/standing-alibi.html', Math.round(html.length / 1024) + ' KB');

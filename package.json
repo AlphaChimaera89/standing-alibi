@@ -1,0 +1,13 @@
+{
+  "name": "standing-alibi",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A deduction game about who stood where.",
+  "scripts": {
+    "start": "npx --yes http-server . -p 8080 -c-1",
+    "test": "node --test",
+    "cases": "node tools/build-cases.mjs",
+    "bundle": "node tools/bundle.mjs"
+  }
+}
