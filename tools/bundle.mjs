@@ -16,11 +16,14 @@ const js = [
   wrap('src/engine.js', 'compile, clueText, isNote, holds, solve, OBJECTS, cellTest, size, apply, broken, place, cellsOf, lineBits, meets, inside, whereMask, peopleSet, roomName, movesFor, placeWords, outside, canStand, SETS'),
   wrap('src/guide.js', 'plan, expand, nextPerson'),
   wrap('src/explain.js', 'explain'),
-  wrap('src/world.js', 'CAST, THEMES, TIERS, SUSPECTS, VICTIMS, ROOMS'),
+  wrap('src/world.js', 'CAST, THEMES, TIERS, SUSPECTS, VICTIMS, ROOMS, levelName'),
   wrap('src/outdoors.js', 'PLACES, EVERYBODY, outdoorScene'),
   wrap('src/generate.js', 'makeCase'),
   wrap('src/outart.js', 'outart'),
-  wrap('src/art.js', 'FLOORS, EDGE, studio, floorDefs, face'),
+  wrap('src/art.js', 'ART, paint, FLOORS, EDGE, studio, floorDefs, face'),
+  wrap('src/marks.js', 'landmarkStyles, landmarkAt'),
+  wrap('src/scene.js', 'layout, land, nightSky'),
+  wrap('src/names.js', 'MADE, nameOf, numberOf, idOf'),
   strip(read('src/app.js')).replace("new Worker(new URL('./worker.js', import.meta.url), { type: 'module' })", 'null'),
 ].join('\n');
 const css = read('src/style.css').replace(/url\('\.\.\/(assets\/[^']+)'\)/g, (_, f) => `url(data:font/woff2;base64,${readFileSync(new URL(f, root)).toString('base64')})`);

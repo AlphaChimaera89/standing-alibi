@@ -2,6 +2,8 @@
 
 **[Play it in your browser](https://alphachimaera89.github.io/standing-alibi/)**. It's free, with nothing to install and no sign-up.
 
+![The menu: a road through the night, with a stop for every case](assets/menu.png)
+
 ![A floor plan with suspects placed on it](assets/preview.png)
 
 ![An outdoor map with hedges, water and animals](assets/preview-outdoor.png)
@@ -10,7 +12,8 @@ A deduction game about who stood where. Everyone says where they were. Place the
 
 - 80 cases across five levels, from 5×5 to 12×12: 40 indoors, and 40 outdoors on farms, beaches, a wildlife reserve and more
 - Clues about places, furniture, animals, vehicles, plants and water, and about the people themselves: men and women, hats, glasses, scarves and beards
-- New cases on demand, indoors or out, each with its own shareable link
+- A menu that's a road through the night. Every stop shows its case before you open it, and lights up once you've solved it
+- A level designer that makes new cases at any difficulty, indoors or out. Each gets a name, a case number and a link, so a friend can play the same one
 - Hints that explain the next step instead of just giving it away
 - An illustrated, step-by-step explanation after every solved case
 - Remembers what you've solved and your best times, and lets you replay any case
@@ -22,6 +25,12 @@ A deduction game about who stood where. Everyone says where they were. Place the
 The website is served by GitHub Pages from the `main` branch. To host a fork, open **Settings**, then **Pages**, choose **Deploy from a branch**, pick `main` and `/ (root)`, and save.
 
 On your computer, run `npm start` and open <http://localhost:8080>. Opening `index.html` directly won't work, because browsers block modules from files. `npm run bundle` makes a single file that does open directly.
+
+## The menu
+
+Each level has 16 stops, with indoor and outdoor cases by turns. You can open any of them, in any order. On a computer each difficulty level fills the window, and the mouse wheel, a swipe, Page Up, Page Down or the little building at the side move a whole level at a time. Phones, tablets and small windows scroll normally.
+
+Cases you make or open from a friend are kept in the level designer until you delete them. A case number such as `OUT2-30028` means outdoors, level 2, seed 30028, and always gives the same case.
 
 ## Controls
 
@@ -51,13 +60,13 @@ Suspects are named A, B, C and so on in order. The victim's name always starts w
 
 `src/engine.js` solves cases the way a person does: one named technique at a time, cheapest first. Each technique has a cost, and a case's score is the total cost of the steps its solution needs. A case is only accepted if the solver finishes it with the techniques its level allows, so it has one answer and never needs a guess.
 
-| Level | Board | What you need | Lowest score |
+| Difficulty level | Board | What you need | Lowest score |
 | --- | --- | --- | --- |
-| Open Door | 5×5, 6×6 | Statements, and rows or columns only one person can fill | 10 |
-| Crossed Paths | 7×7 | Squares that would cut someone else off | 26 |
-| Locked Rooms | 8×8, 9×9 | Two people who must fill the same two rows or columns | 42 |
-| Long Night | 10×10 | Short what-ifs: suppose, follow it, find the contradiction | 64 |
-| Perjury | 11×11, 12×12 | All of that, with one false statement | 84 |
+| Open Door (Very Easy) | 5×5, 6×6 | Statements, and rows or columns only one person can fill | 10 |
+| Crossed Paths (Easy) | 7×7 | Squares that would cut someone else off | 26 |
+| Locked Rooms (Medium) | 8×8, 9×9 | Two people who must fill the same two rows or columns | 42 |
+| Long Night (Hard) | 10×10 | Short what-ifs: suppose, follow it, find the contradiction | 64 |
+| Perjury (Very Hard) | 11×11, 12×12 | All of that, with one false statement | 84 |
 
 The generator also rejects cases where any statement is unnecessary, and limits how many statements pin someone down directly.
 
@@ -87,6 +96,8 @@ The two sets never share a file, so the new cases can be changed or rebuilt on t
 | `src/generate.js`, `src/worker.js` | Floor plans and the search for good sets of statements |
 | `src/world.js`, `src/outdoors.js` | Cast, settings and levels |
 | `src/art.js`, `src/outart.js` | All the artwork, as SVG |
+| `src/scene.js`, `src/marks.js` | The night road and its sixteen landmarks |
+| `src/names.js` | Names and case numbers for the cases people make |
 | `src/app.js`, `src/style.css` | The game itself |
 | `data/cases.js`, `data/cases-outdoor.js` | The original 40 cases, and the 40 outdoor ones |
 | `tools/` | Case builder, titles and the single-file bundler |

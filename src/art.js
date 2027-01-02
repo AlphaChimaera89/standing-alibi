@@ -61,6 +61,7 @@ const TEXTURE = {
 const OUT = outart({ grad, ball, DOWN, ACROSS, sh, ln, leaf });
 Object.assign(ART, OUT.ART); Object.assign(TEXTURE, OUT.TEXTURE);
 export const EDGE = OUT.EDGE;
+export const paint = PAINT + OUT.PAINT;
 // Shared paint and objects, put on the page once.
 export const studio = () => `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>${PAINT}${OUT.PAINT}${Object.entries(ART).map(([k, v]) => `<symbol id="o-${k}" viewBox="0 0 100 100" overflow="visible">${v}</symbol>`).join('')}</defs></svg>`;
 export const floorDefs = (floors, id = 'f', tints = FLOORS) => `<defs>${floors.map((kind, i) => `<pattern id="${id}-${i}" width="${kind === 'carpet' ? 50 : /tile|parquet|cobble/.test(kind) ? 100 : 200}" height="${kind === 'carpet' ? 50 : 100}" patternUnits="userSpaceOnUse">${TEXTURE[kind](tints[i])}</pattern>`).join('')}</defs>`;

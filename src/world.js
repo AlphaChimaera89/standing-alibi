@@ -104,10 +104,11 @@ export const THEMES = {
 // min: lowest total score the solution may have.
 // double: share of suspects with a second statement (big boards need more).
 export const TIERS = [
-  { id: 1, name: 'Open Door', note: '5×5 and 6×6. Most statements settle someone quickly.', sizes: [5, 6], max: 3, suppose: 0, need: [2, 3], min: 10, direct: 2, notes: 0, double: 0 },
-  { id: 2, name: 'Crossed Paths', note: '7×7. Statements start to lean on each other.', sizes: [7], max: 4, suppose: 0, need: [3, 4], min: 26, direct: 1, notes: 1, double: 0 },
-  { id: 3, name: 'Locked Rooms', note: '8×8 and 9×9. Watch for two people who must fill the same two rows.', sizes: [8, 9], max: 5, suppose: 0, need: [5, 1], min: 42, direct: 1, notes: 2, double: 0.2 },
-  { id: 4, name: 'Long Night', note: '10×10. You will need to test a what-if or two.', sizes: [10], max: 7, suppose: 3, need: [8, 1], min: 64, direct: 1, notes: 3, double: 0.25 },
-  { id: 5, name: 'Perjury', note: '11×11 and 12×12, and the culprit’s statement is a lie.', sizes: [11, 12], max: 7, suppose: 3, need: [5, 3], min: 84, direct: 2, notes: 5, double: 0, liar: true },
+  { id: 1, name: 'Open Door', level: 'Very Easy', note: '5×5 and 6×6. Most statements settle someone quickly.', sizes: [5, 6], max: 3, suppose: 0, need: [2, 3], min: 10, direct: 2, notes: 0, double: 0 },
+  { id: 2, name: 'Crossed Paths', level: 'Easy', note: '7×7. Statements start to lean on each other.', sizes: [7], max: 4, suppose: 0, need: [3, 4], min: 26, direct: 1, notes: 1, double: 0 },
+  { id: 3, name: 'Locked Rooms', level: 'Medium', note: '8×8 and 9×9. Watch for two people who must fill the same two rows.', sizes: [8, 9], max: 5, suppose: 0, need: [5, 1], min: 42, direct: 1, notes: 2, double: 0.2 },
+  { id: 4, name: 'Long Night', level: 'Hard', note: '10×10. You will need to test a what-if or two.', sizes: [10], max: 7, suppose: 3, need: [8, 1], min: 64, direct: 1, notes: 3, double: 0.25 },
+  { id: 5, name: 'Perjury', level: 'Very Hard', note: '11×11 and 12×12, and the culprit’s statement is a lie.', sizes: [11, 12], max: 7, suppose: 3, need: [5, 3], min: 84, direct: 2, notes: 5, double: 0, liar: true },
 ];
+export const levelName = (t) => `${t.name} (${t.level})`;
 export const ROOMS = { 5: 4, 6: 5, 7: 6, 8: 7, 9: 7, 10: 8, 11: 9, 12: 10 };

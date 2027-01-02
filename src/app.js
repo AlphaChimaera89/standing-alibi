@@ -5,12 +5,17 @@ import outdoorGuides from '../data/guides-outdoor.js';
 import { compile, clueText, isNote, holds, roomName, canStand, OBJECTS } from './engine.js';
 import { plan, expand, nextPerson } from './guide.js';
 import { explain } from './explain.js';
-import { THEMES, TIERS } from './world.js';
+import { THEMES, TIERS, levelName } from './world.js';
 import { PLACES, EVERYBODY } from './outdoors.js';
 import { makeCase } from './generate.js';
 import { FLOORS, EDGE, studio, floorDefs, face } from './art.js';
+import { landmarkStyles, landmarkAt } from './marks.js';
+import { layout, land, nightSky } from './scene.js';
+import { MADE, nameOf, numberOf, idOf } from './names.js';
 
-const cases = [...originals, ...outdoors], guides = { ...originalGuides, ...outdoorGuides };
+// The order of the road: old and new cases by turns, level by level.
+const cases = TIERS.flatMap((t) => [0, 1, 2, 3, 4, 5, 6, 7].flatMap((i) => [originals, outdoors].map((set) => set.filter((c) => c.tier === t.id)[i])));
+const guides = { ...originalGuides, ...outdoorGuides };
 const app = document.getElementById('app');
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -19,12 +24,13 @@ const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // ---------- saved progress (this browser only) ----------
 document.body.insertAdjacentHTML('afterbegin', studio());
+document.head.insertAdjacentHTML('beforeend', `<style>${landmarkStyles()}</style>`);
 const HOLD = 750; // milliseconds to hold before a click becomes a placement
 const RING = 300; // the ring only shows after this long, so a plain click never sees it
 // Everything is kept in this browser. In the copy that lives in Claude it is
 // also kept with the player's own account, so it follows them between devices.
 const KEY = 'standing-alibi-2';
-let save = { solved: {}, boards: {}, shade: true, rules: false }, browserSaves = true, cloud = null;
+let save = { solved: {}, boards: {}, made: {}, gone: {}, shade: true, rules: false }, browserSaves = true, cloud = null;
 try { save = { ...save, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch { browserSaves = false; }
 const waiting = new Map(); // account writes, one at a time per record
 function push(id) {
@@ -35,7 +41,7 @@ function push(id) {
   w.timer = setTimeout(async () => {
     if (w.busy) { push(id); return; }
     w.busy = true;
-    const data = id === 'solved' ? { solved: save.solved } : { board: save.boards[id.slice(6)] || null };
+    const data = id === 'solved' ? { solved: save.solved, gone: save.gone } : id.startsWith('made-') ? { made: save.made[id.slice(5)] || null } : { board: save.boards[id.slice(6)] || null };
     try { await cloud.doc(id).set({ json: JSON.stringify(data) }); } catch { /* this browser still has it */ }
     w.busy = false;
   }, 1500);
@@ -55,20 +61,32 @@ async function connect() { // merge what the account has with what this browser 
     for (const d of got.docs) try { there[d.id] = JSON.parse(d.data().json); } catch { /* skip a damaged record */ }
     cloud = mine;
     let news = false;
-    const before = JSON.stringify(save.solved), theirs = there.solved?.solved || {};
+    const look = () => JSON.stringify([save.solved, save.gone]), before = look(), theirs = there.solved?.solved || {}, gone = there.solved?.gone || {};
+    for (const [id, t] of Object.entries(gone)) save.gone[id] = Math.max(t, save.gone[id] || 0);
     for (const id of new Set([...Object.keys(theirs), ...Object.keys(save.solved)])) save.solved[id] = better(save.solved[id], theirs[id]);
-    if (JSON.stringify(save.solved) !== before) news = true;
-    if (JSON.stringify(save.solved) !== JSON.stringify(theirs)) push('solved');
+    for (const [k, v] of Object.entries(there)) if (k.startsWith('made-') && v.made && (v.made.when || 0) > (save.made[k.slice(5)]?.when || 0)) { save.made[k.slice(5)] = v.made; news = true; }
     for (const [k, v] of Object.entries(there)) if (k.startsWith('board-') && v.board && (v.board.when || 0) > (save.boards[k.slice(6)]?.when || 0)) { save.boards[k.slice(6)] = v.board; news = true; }
+    for (const [id, t] of Object.entries(save.gone)) { // deleted on one device means deleted everywhere, unless made again since
+      if ((save.made[id]?.when || 0) > t) delete save.gone[id]; else { delete save.made[id]; delete save.boards[id]; delete save.solved[id]; }
+    }
+    if (look() !== before) news = true;
+    if (look() !== JSON.stringify([theirs, gone])) push('solved');
+    for (const [id, m] of Object.entries(save.made)) if ((m.when || 0) > (there[`made-${id}`]?.made?.when || 0)) push(`made-${id}`);
     for (const [id, b] of Object.entries(save.boards)) if ((b.when || 0) > (there[`board-${id}`]?.board?.when || 0)) push(`board-${id}`);
     keep();
-    if (!run) { if ($('.home')) home(); } else if (news && !run.touched) { const cs = run.cs; clearInterval(run.tick); run = null; play(cs); }
+    if (!run) { if ($('.road')) home(); else if ($('.designer')) designer(); } else if (news && !run.touched) { const cs = run.cs; clearInterval(run.tick); run = null; play(cs); }
   } catch { /* not signed in, or not in Claude: this browser still saves */ }
 }
 
 // ---------- new cases from a seed ----------
-const MADE = /^(new|out)-(\d)-(\d+)$/; // indoors, or out
-const dress = (p, tierId, seed) => p && { ...p, id: `${p.outdoor ? 'out' : 'new'}-${tierId}-${seed}`, title: `Case ${seed}`, intro: `It happened at ${(THEMES[p.theme] || PLACES[p.theme]).place}. ${p.people.at(-1).name} is dead, and nobody else has looked at this file before you.` };
+const placeOf = (cs) => (THEMES[cs.theme] || PLACES[cs.theme]).place;
+const dress = (p, id) => ({ ...p, id, title: nameOf(+id.split('-')[2], p.theme), intro: `It happened at ${placeOf(p)}. ${p.people.at(-1).name} is dead, and nobody else has looked at this file before you.` });
+function file(p, tier, seed) { // keep a case that has just been made
+  if (!p) return null;
+  const id = `${p.outdoor ? 'out' : 'new'}-${tier}-${seed}`, { quality, ...cs } = p;
+  if (!save.made[id]?.cs) { save.made[id] = { cs, when: Date.now() }; delete save.gone[id]; keep(`made-${id}`); push('solved'); }
+  return dress(cs, id);
+}
 let maker = null;
 const startWorker = () => (globalThis.WORKER_CODE ? new Worker(URL.createObjectURL(new Blob([globalThis.WORKER_CODE], { type: 'text/javascript' }))) : new Worker(new URL('./worker.js', import.meta.url), { type: 'module' }));
 function make(tier, seed, search, onAttempt, out) { // resolves with a case, or null
@@ -80,12 +98,12 @@ function make(tier, seed, search, onAttempt, out) { // resolves with a case, or 
         onAttempt(i + 1);
         await new Promise((r) => setTimeout(r, 30));
         const s = search ? seed + i : seed, cs = makeCase(s, TIERS[tier - 1], themes[s % themes.length]);
-        if (cs || !search) { resolve(dress(cs, tier, s)); return; }
+        if (cs || !search) { resolve(file(cs, tier, s)); return; }
       }
     };
     try {
       const w = maker = startWorker();
-      w.onmessage = ({ data }) => { if (data.done) { w.terminate(); resolve(dress(data.cs, tier, data.seed)); } else onAttempt(data.attempt); };
+      w.onmessage = ({ data }) => { if (data.done) { w.terminate(); resolve(file(data.cs, tier, data.seed)); } else onAttempt(data.attempt); };
       w.onerror = () => { w.terminate(); if (maker === w) here(); };
       w.postMessage({ tier, seed, search, out });
     } catch { here(); }
@@ -116,12 +134,11 @@ function water(cs, plain) {
   }).join('');
   return `<path d="${d}" fill="none" stroke="#3a2f22" stroke-opacity=".55" stroke-width="15" stroke-linejoin="round"/><path d="${d}" fill="none" stroke="#efdfb4" stroke-width="11" stroke-linejoin="round"/><path d="${d}" fill="${plain ? (cs.wade ? '#93dad3' : '#3a7fae') : `url(#p-${cs.wade ? 'shallow' : 'deep'}P)`}"/>`;
 }
-function thumb(cs, lit) {
-  const n = cs.n;
-  let s = '';
-  if (lit) for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) s += `<rect x="${c * 100}" y="${r * 100}" width="101" height="101" fill="${tint(cs, cs.rooms[r].charCodeAt(c) - 97)}"/>`;
-  if (lit && cs.outdoor) s += water(cs, true);
-  return `<svg viewBox="-12 -12 ${n * 100 + 24} ${n * 100 + 24}" aria-hidden="true">${s}${walls(cs, 22)}</svg>`;
+let prints = 0;
+/** A whole case as a picture: bare, or with everybody where they really stood. */
+function picture(cs, answer) {
+  const n = cs.n, id = `p${prints++}`, xy = (c) => [(c % n) * 100, Math.floor(c / n) * 100];
+  return `<svg class="picture" viewBox="-8 -8 ${n * 100 + 16} ${n * 100 + 16}" role="img" aria-label="${cs.outdoor ? 'Map' : 'Floor plan'}: ${esc(cs.roomNames.join(', '))}">${floorDefs(cs.floors, id, cs.tints)}${[...Array(n * n).keys()].map((c) => { const [x, y] = xy(c); return `<rect x="${x}" y="${y}" width="101" height="101" fill="url(#${id}-${cs.rooms[Math.floor(c / n)].charCodeAt(c % n) - 97})"/>`; }).join('')}<path d="${[...Array(n - 1).keys()].map((i) => `M${i * 100 + 100} 0V${n * 100}M0 ${i * 100 + 100}H${n * 100}`).join('')}" stroke="#1c1420" stroke-opacity=".3" stroke-width="2"/>${water(cs)}${Object.entries(cs.objects).filter(([o]) => o !== 'water').map(([o, at]) => at.map((c) => { const [x, y] = xy(c); return `<use href="#o-${icon(cs, o)}" x="${x + 7}" y="${y + 10}" width="86" height="86"/>`; }).join('')).join('')}${walls(cs, 15)}${answer ? cs.solution.map((c, p) => { const [x, y] = xy(c); return `<clipPath id="${id}c${p}"><circle cx="${x + 50}" cy="${y + 50}" r="37"/></clipPath><circle cx="${x + 50}" cy="${y + 50}" r="42" fill="${p === n - 1 ? '#a8281a' : '#2a1c18'}"/><g clip-path="url(#${id}c${p})"><svg x="${x + 13}" y="${y + 13}" width="74" height="74" viewBox="0 0 100 100">${face(cs.people[p])}</svg></g>`; }).join('') : ''}</svg>`;
 }
 function roomLabels(cs) { // a plate on the wall above the widest stretch of each room
   const n = cs.n, big = 15 * Math.max(1, n / 7);
@@ -145,52 +162,193 @@ function roomLabels(cs) { // a plate on the wall above the widest stretch of eac
   }).join('');
 }
 
-// ---------- front page ----------
-function home() {
-  stop();
-  const begun = (id) => save.boards[id]?.at?.some((x) => x !== null) || Object.keys(save.boards[id]?.pen || {}).length || save.boards[id]?.x?.length;
-  const next = cases.find((c) => !save.solved[c.id] && begun(c.id)) || cases.find((c) => !save.solved[c.id]), done = cases.filter((c) => save.solved[c.id]).length;
-  const started = next && begun(next.id);
-  const made = [...new Set([...Object.keys(save.solved), ...Object.keys(save.boards)])].filter((id) => MADE.test(id) && (save.solved[id] || begun(id))).reverse().slice(0, 12);
+// ---------- the menu: a night road through every level ----------
+let here = null, menuKeys = null, unfit = null; // the case last looked at, and how to tidy up when leaving
+function leaveMenu() { unfit?.(); unfit = menuKeys = null; document.documentElement.classList.remove('jump', 'night'); }
+const begun = (id) => { const b = save.boards[id]; return !!(b && (b.at?.some((x) => x !== null) || Object.keys(b.pen || {}).length || b.x?.length)); };
+const going = (id) => begun(id) && (!save.solved[id] || save.boards[id].replay); // part way through, or replaying
+function replay(id) { save.boards[id] = { at: null, x: [], pen: {}, time: 0, help: 0, replay: true, when: Date.now() }; keep(`board-${id}`); }
+const stateOf = (id) => { const s = save.solved[id]; return s ? `Solved in ${clock(s.time)}${going(id) ? ', replaying' : ''}` : going(id) ? 'In progress' : ''; };
+
+function preview(cs) {
+  const s = save.solved[cs.id], on = going(cs.id), place = placeOf(cs);
+  return `<div class="shot">${picture(cs, s && !on)}</div><div class="about"><h3>${esc(cs.title)}</h3><p class="at">${esc(place[0].toUpperCase() + place.slice(1))}, ${cs.n}×${cs.n}</p><p class="tale">${esc(cs.intro)}</p>${stateOf(cs.id) ? `<p class="how-far">${stateOf(cs.id)}</p>` : ''}
+    <div class="row"><a class="go" href="#${cs.id}"${s && !on ? ' data-replay' : ''}>${on ? 'Carry on' : s ? 'Play again' : 'Open this case'}</a>${s && !on ? `<a href="#${cs.id}">See the answer</a>` : ''}</div></div><button class="shut" aria-label="Close preview"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 2L16 16M16 2L2 16" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></button>`;
+}
+
+function home(keepAt) {
+  stop(); leaveMenu();
+  const root = document.documentElement; root.classList.add('night');
+  const fine = matchMedia('(hover: hover) and (pointer: fine)').matches, view = root.clientHeight;
+  // Computers: each level fills the window, and scrolling goes level by level.
+  const full = fine && root.clientWidth >= 900 && view >= 560;
+  root.classList.toggle('jump', full);
+  const W = root.clientWidth, L = TIERS.map((t, l) => layout(l, W, view, full)), done = cases.filter((c) => save.solved[c.id]).length, played = done || cases.some((c) => begun(c.id));
+  const next = cases.find((c) => going(c.id) && !save.solved[c.id]) || cases.find((c) => !save.solved[c.id]), first = cases.findIndex((c) => c.id === here) >= 0 ? cases.findIndex((c) => c.id === here) : cases.indexOf(next);
   const where = cloud ? 'Progress is saved to your Claude account.' : browserSaves ? 'Progress is saved in this browser.' : 'This browser isn’t letting the game save. Your progress will be lost when you close it.';
-  const card = (c, kind, frame) => {
-    const s = save.solved[c.id], open = begun(c.id) && (!s || save.boards[c.id].replay);
-    return `<li><a href="#${c.id}" class="${kind}${s ? ' lit' : ''}${open ? ' ajar' : ''}"><span class="${frame}">${thumb(c, s || kind === 'plot')}</span><span class="name">${esc(c.title)}</span>${s || open ? `<span class="state">${s ? `<span class="sr">Solved in</span> ✓ ${clock(s.time)}` : ''}${s && open ? ', ' : ''}${open ? (s ? 'replaying' : 'In progress') : ''}</span>` : ''}</a></li>`;
-  };
-  app.innerHTML = `<main class="home">
-    <section class="pitch">
-      <h1>Standing <br>Alibi</h1>
-      <p class="lead">Everyone says where they stood. Put them all on the floor plan, and see who was in the room with the victim.</p>
-      ${next ? `<a class="go" href="#${next.id}">${started ? 'Carry on with' : done ? 'Next case:' : 'First case:'} ${esc(next.title)}</a>` : '<p class="lead">You’ve solved every case. Try a new one below.</p>'}
-      <form class="fresh">
-        <h2>Need another?</h2>
-        <p>Make a brand-new case at any level. It gets its own link, so a friend can play the same one.</p>
-        <div><label for="place">Setting</label><select id="place"><option value="out">Outdoors</option><option value="new">Indoors</option></select></div>
-        <div><label for="lvl">Level</label><select id="lvl">${TIERS.map((t) => `<option value="${t.id}">${t.name}</option>`).join('')}</select><button>Make a new case</button></div>
-        <p class="status" role="status"></p>
-      </form>
-      ${made.length ? `<div class="made"><h2>Cases you’ve made</h2><ul>${made.map((id) => { const [kind, t, seed] = id.split('-'), s = save.solved[id]; return `<li><a href="#${id}">Case ${seed}</a> ${TIERS[t - 1]?.name || ''}${kind === 'out' ? ' outdoors' : ''}, ${s ? `solved in ${clock(s.time)}` : 'in progress'}</li>`; }).join('')}</ul></div>` : ''}
-      <p class="links"><button class="text" data-rules>How to play</button>${shareButton('Share the game')}<span>${done} of ${cases.length} solved</span></p>
-      <p class="saved">${where}</p>
-    </section>
-    <section class="building" aria-label="Cases">
-      <div class="roof" aria-hidden="true"><i></i><i></i></div>
-      ${[...TIERS].reverse().map((t) => `<div class="storey"><div class="sign"><h2>${t.name}</h2><p>${t.note}</p></div>
-        <ol>${originals.filter((c) => c.tier === t.id).map((c) => card(c, 'window', 'pane')).join('')}</ol></div>`).join('')}
-    </section>
-    <section class="grounds" aria-label="Outdoor cases">
-      <h2 class="turf">Out in the grounds</h2>
-      <p class="turf">Forty cases under open sky, with water, animals, vehicles and plenty to hide behind. They run from easiest to hardest, just like the building.</p>
-      ${TIERS.map((t) => `<div class="bed"><div class="sign"><h3>${t.name}</h3><p>${t.note}</p></div><ol>${outdoors.filter((c) => c.tier === t.id).map((c) => card(c, 'plot', 'map')).join('')}</ol></div>`).join('')}
-    </section></main>`;
+  app.innerHTML = `<main class="road${full ? ' full' : ''}">${TIERS.map((t, l) => {
+    const g = L[l], mine = cases.slice(l * 16, l * 16 + 16);
+    return `<section class="level" aria-labelledby="lv${l}" style="height:${g.H}px;--size:${g.size}px;--wide:${g.width}px">${land(l, g)}
+      ${l ? '' : `<header><h1>Standing Alibi</h1><div><p><b>${done} of ${cases.length} solved.</b> <span>${where}</span></p><nav><a href="#designer">Level designer</a><button class="text" data-rules>How to play</button>${shareButton('Share the game')}</nav></div></header>`}
+      <div class="sign" style="top:${Math.round(g.sky + 16)}px"><h2 id="lv${l}">${levelName(t)}</h2><p>${t.note} <b>${mine.filter((c) => save.solved[c.id]).length} of 16 solved.</b></p></div>
+      <ol>${mine.map((c, i) => `<li><button class="stop" data-i="${l * 16 + i}" aria-expanded="false" style="left:${g.at[i][0]}px;top:${g.at[i][1]}px"><span class="mark${save.solved[c.id] ? ' lit' : ''}" style="background-position:${landmarkAt(c.theme)}"></span><span class="name">${esc(c.title)}${save.solved[c.id] || going(c.id) ? `<small>${save.solved[c.id] ? `<span class="sr">Solved in</span> ✓ ${clock(save.solved[c.id].time)}` : ''}${going(c.id) ? `${save.solved[c.id] ? ', replaying' : 'In progress'}` : ''}</small>` : ''}</span></button></li>`).join('')}</ol>
+      ${full && l < 4 ? `<button class="onward" data-to="${l + 1}">${levelName(TIERS[l + 1])}<svg width="16" height="10" viewBox="0 0 16 10" aria-hidden="true"><path d="M2 2L8 8L14 2" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>` : ''}</section>`;
+  }).join('')}
+  ${full ? `<nav class="rail" aria-label="Difficulty levels">${TIERS.map((t, l) => `<button data-to="${l}"><i></i><span>${levelName(t)}</span></button>`).join('')}</nav>` : ''}</main>`;
   $('[data-rules]').onclick = () => rules(); wireShare('Standing Alibi');
+
+  // ----- previews
+  const levels = [...app.querySelectorAll('.level')], card = document.createElement('section');
+  card.className = 'preview'; card.setAttribute('aria-label', 'Preview');
+  let open = -1;
+  const shut = (back) => { if (open < 0) return; const b = $(`[data-i="${open}"]`); b.setAttribute('aria-expanded', 'false'); card.remove(); open = -1; app.firstElementChild.classList.remove('peek'); if (back) b.focus({ preventScroll: true }); };
+  const show = (i) => {
+    shut();
+    const cs = cases[i], b = $(`[data-i="${i}"]`), g = L[Math.floor(i / 16)], [x, y] = g.at[i % 16];
+    open = i; here = cs.id; b.setAttribute('aria-expanded', 'true');
+    card.innerHTML = preview(cs); card.style.cssText = ''; b.after(card);
+    app.firstElementChild.classList.add('peek');
+    if (W >= 700) { // beside its stop; on small screens it's a sheet at the foot of the window
+      const w = card.offsetWidth, h = card.offsetHeight, below = full ? i % 16 < 8 : y + 54 + h < g.H - 8, under = y + (b.querySelector('small') ? 54 : 36);
+      card.style.left = `${Math.max(12, Math.min(W - w - (full ? 64 : 12), x - w / 2))}px`;
+      card.style.top = `${below ? Math.min(under, g.H - h - 6) : Math.max(8, y - g.size - h - 2)}px`;
+    } else { const gap = b.getBoundingClientRect().bottom - (view - card.offsetHeight - 14); if (gap > 0 && keepAt !== null) scrollBy({ top: gap, behavior: calm() ? 'auto' : 'smooth' }); }
+    $('.shut', card).onclick = () => shut(true);
+    const again = $('[data-replay]', card);
+    if (again) again.onclick = () => replay(cs.id);
+  };
+  app.querySelectorAll('.stop').forEach((b) => { b.onclick = () => (+b.dataset.i === open ? shut() : show(+b.dataset.i)); });
+  $('.road').addEventListener('click', (e) => { if (!e.target.closest('.stop, .preview, .onward, .rail, header')) shut(); });
+
+  // ----- getting about
+  let at = 0, busy = 0, last = 0, lastAbs = 0, lastRaw = 0, armed = false;
+  const mark = () => app.querySelectorAll('.rail button').forEach((b, l) => b.setAttribute('aria-current', l === at));
+  const go = (l, still) => { l = Math.max(0, Math.min(4, l)); at = l; busy = still ? 0 : performance.now() + 600; mark(); scrollTo({ top: levels[l].offsetTop, behavior: still || calm() ? 'instant' : 'smooth' }); };
+  if (full) {
+    app.querySelectorAll('[data-to]').forEach((b) => { b.onclick = () => { shut(); go(+b.dataset.to); }; });
+    $('.road').addEventListener('wheel', (e) => { // one push of the wheel, or one swipe, is one level
+      if (e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      e.preventDefault();
+      const now = performance.now(), size = Math.abs(e.deltaY) * (e.deltaMode ? 40 : 1), fresh = now - last > 160 || size > lastAbs * 1.7 + 20 || (size >= 80 && e.deltaY === lastRaw);
+      last = now; lastAbs = size; lastRaw = e.deltaY;
+      armed ||= fresh; // a push that starts during a jump still counts once the jump is over
+      if (now < busy || !armed || size < 4) return;
+      armed = false;
+      const to = at + Math.sign(e.deltaY);
+      if (to >= 0 && to < 5) { shut(); go(to); }
+    }, { passive: false });
+    const seen = () => { if (performance.now() < busy) return; at = Math.max(0, Math.min(4, Math.round(scrollY / view))); mark(); };
+    addEventListener('scroll', seen, { passive: true });
+    unfit = () => { removeEventListener('scroll', seen); removeEventListener('resize', fit); };
+  }
+  menuKeys = (e) => {
+    if ($('dialog') || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === 'Escape') { shut(true); return; }
+    if (!full) return;
+    const onButton = e.target.closest?.('button, a'), to = { ArrowDown: at + 1, PageDown: at + 1, ArrowUp: at - 1, PageUp: at - 1, Home: 0, End: 4 }[e.key] ?? (e.key === ' ' && !onButton ? at + (e.shiftKey ? -1 : 1) : null);
+    if (to === null) return;
+    e.preventDefault();
+    if (to >= 0 && to < 5 && to !== at) { shut(); go(to); }
+  };
+  let wait = 0;
+  const fit = () => { // redraw for a new window size; a phone's address bar sliding away doesn't count
+    clearTimeout(wait);
+    wait = setTimeout(() => { if (!$('.road')) return; const w = root.clientWidth, h = root.clientHeight; if (w !== W || (h !== view && (full || (fine && w >= 900 && h >= 560)))) home(open >= 0); }, 180);
+  };
+  addEventListener('resize', fit);
+  unfit ??= () => removeEventListener('resize', fit);
+
+  // ----- where to begin: at the top for a newcomer, otherwise wherever you had got to
+  const l = Math.floor(first / 16), start = played || here || keepAt !== undefined;
+  if (full) go(start ? l : 0, true);
+  else scrollTo(0, start ? Math.max(0, levels[l].offsetTop + L[l].at[first % 16][1] - view * 0.45) : 0);
+  const was = keepAt; keepAt = null;
+  if (was !== false && first >= 0) show(first);
+  keepAt = was;
+}
+
+// ---------- the level designer ----------
+let choice = { level: '1', setting: 'random' };
+function designer() {
+  stop(); leaveMenu(); document.documentElement.classList.add('night');
+  // cases made before this page existed are on the list too, once they've been drawn again
+  for (const id of new Set([...Object.keys(save.solved), ...Object.keys(save.boards)])) if (MADE.test(id) && !save.made[id] && (save.solved[id] || begun(id))) save.made[id] = { when: save.boards[id]?.when || 1 };
+  app.innerHTML = `<main class="designer">${nightSky(1440, 900)}
+    <header><h1>Level designer</h1><nav><a href="#">Back to the main menu</a><button class="text" data-rules>How to play</button></nav></header>
+    <div class="bench"><div class="desk">
+      <form class="fresh"><h2>Make a new case</h2>
+        <label for="lvl">Difficulty Level</label><select id="lvl">${TIERS.map((t) => `<option value="${t.id}">${levelName(t)}</option>`).join('')}</select>
+        <label for="place">Setting</label><select id="place"><option value="random">Random</option><option value="new">Indoors</option><option value="out">Outdoors</option></select>
+        <button class="go">Make a new case</button><p class="status" role="status"></p></form>
+      <form class="enter"><h2>Got a case number?</h2><label for="code">Type one a friend has sent you to play the same case.</label>
+        <div><input id="code" placeholder="OUT2-30028" autocomplete="off" autocapitalize="characters" spellcheck="false"><button>Open</button></div><p class="status" role="alert"></p></form></div>
+      <section class="mine"><div class="top"><h2>Your cases</h2><p role="status"></p><button class="undo" hidden>Undo</button></div><ul></ul></section></div></main>`;
+  $('[data-rules]').onclick = () => rules();
+  const list = $('.mine ul'), note = $('.mine .top p'), undo = $('.undo'), busy = $('.fresh .status');
+  let fresh = null, gone = null, filling = false;
+  $('#lvl').value = choice.level; $('#place').value = choice.setting;
+  const say = (t) => { const n = Object.keys(save.made).length; note.textContent = t || (n ? `${n} saved` : ''); undo.hidden = !gone; };
+  const entry = (id) => {
+    const m = save.made[id], t = TIERS[id.split('-')[1] - 1], cs = m.cs && dress(m.cs, id), s = save.solved[id], on = going(id);
+    return `<li data-id="${id}"${id === fresh ? ' class="new"' : ''}><div class="info"><div class="shot">${cs ? picture(cs, s && !on) : ''}</div><div><h3>${cs ? esc(cs.title) : 'An earlier case'}</h3><p class="number">Case ${numberOf(id)}</p><p>${levelName(t)}, ${id.startsWith('out') ? 'outdoors' : 'indoors'}</p><p class="how-far${s ? ' won' : ''}">${stateOf(id) || (id === fresh ? 'New' : 'Not played yet')}</p></div></div>
+      <div class="acts"><a class="go" href="#${id}"${s && !on ? ' data-replay' : ''}>${on ? 'Carry on' : s ? 'Play again' : 'Play'}</a><button data-share-case>Share</button><button class="drop" data-drop>Delete</button></div></li>`;
+  };
+  const draw = () => {
+    const ids = Object.keys(save.made).sort((a, b) => (save.made[b].when || 0) - (save.made[a].when || 0));
+    list.innerHTML = ids.length ? ids.map(entry).join('') : '<li class="none">Nothing here yet. Choose a difficulty level, then make your first case. Cases that friends share with you will be kept here too.</li>';
+  };
+  const fill = async () => { // draw any earlier cases, one at a time, when nothing else is being made
+    if (filling) return;
+    filling = true;
+    for (let id; $('.designer') && (id = Object.keys(save.made).find((k) => !save.made[k].cs && !save.made[k].bad));) {
+      const [, k, t, seed] = id.match(MADE), when = save.made[id].when, cs = await make(+t, +seed, false, () => {}, k === 'out');
+      if (save.made[id]) { if (cs) save.made[id].when = when; else save.made[id].bad = true; keep(`made-${id}`); }
+      if (list.isConnected) draw();
+    }
+    filling = false;
+  };
+  list.onclick = async (e) => {
+    const id = e.target.closest('li')?.dataset.id;
+    if (!id) return;
+    if (e.target.closest('[data-replay]')) replay(id);
+    if (e.target.closest('[data-drop]')) {
+      const row = [...list.children].findIndex((x) => x.dataset.id === id), m = save.made[id], name = m.cs ? dress(m.cs, id).title : `Case ${numberOf(id)}`;
+      gone = { id, made: m, board: save.boards[id], solved: save.solved[id] };
+      delete save.made[id]; delete save.boards[id]; delete save.solved[id]; save.gone[id] = Date.now();
+      keep('solved'); push(`made-${id}`); push(`board-${id}`);
+      draw(); say(`${name} deleted.`);
+      (list.children[Math.min(row, list.children.length - 1)]?.querySelector('[data-drop]') || undo).focus({ preventScroll: true });
+    }
+    const b = e.target.closest('[data-share-case]');
+    if (b) {
+      const url = `${location.href.replace(/#.*$/, '')}#${id}`, text = canShare ? url : numberOf(id);
+      if (canShare && navigator.share && matchMedia('(hover: none)').matches) { try { await navigator.share({ title: `Standing Alibi: case ${numberOf(id)}`, url }); } catch { /* closed */ } return; }
+      try { await navigator.clipboard.writeText(text); b.textContent = canShare ? 'Link copied' : 'Number copied'; } catch { say(`Send your friend this case number: ${numberOf(id)}`); return; }
+      setTimeout(() => { if (b.isConnected) b.textContent = 'Share'; }, 2200);
+    }
+  };
+  undo.onclick = () => {
+    const { id, made, board, solved } = gone;
+    save.made[id] = { ...made, when: made.when }; if (board) save.boards[id] = board; if (solved) save.solved[id] = solved;
+    delete save.gone[id]; gone = null;
+    keep('solved'); push(`made-${id}`); push(`board-${id}`); draw(); say();
+  };
   $('.fresh').onsubmit = async (e) => {
     e.preventDefault();
-    const t = +$('#lvl').value, wild = $('#place').value === 'out', out = $('.fresh .status'), btn = $('.fresh button');
-    btn.disabled = true;
-    const cs = await make(t, 10000 + Math.floor(Math.random() * 9e6), true, (i) => { if (out.isConnected) out.textContent = `Drawing ${wild ? 'maps' : 'floor plans'} and checking alibis. Attempt ${i}.${t > 3 ? ' Big boards can take a minute.' : ''}`; }, wild);
-    if (cs && out.isConnected) { ready = cs; location.hash = cs.id; }
+    const t = +$('#lvl').value, set = $('#place').value, out = set === 'random' ? Math.random() < 0.5 : set === 'out', btn = $('.fresh .go');
+    choice = { level: `${t}`, setting: set }; btn.disabled = true; filling = false;
+    const cs = await make(t, 10000 + Math.floor(Math.random() * 9e6), true, (i) => { if (busy.isConnected) busy.textContent = `Drawing ${out ? 'maps' : 'floor plans'} and checking alibis. Attempt ${i}.${t > 3 ? ' Big boards can take a minute.' : ''}`; }, out);
+    if (!btn.isConnected) return;
+    btn.disabled = false; busy.textContent = ''; gone = null;
+    if (cs) { fresh = cs.id; draw(); say(`${cs.title} is ready to play.`); }
+    fill();
   };
+  $('.enter').onsubmit = (e) => {
+    e.preventDefault();
+    const id = idOf($('#code').value);
+    if (id) location.hash = id; else $('.enter .status').textContent = 'Case numbers look like IN3-4815 or OUT2-30028.';
+  };
+  draw(); say(); fill();
 }
 
 // Sharing only makes sense where the address bar holds a link anyone can open.
@@ -240,7 +398,7 @@ function rules() {
 }
 
 // ---------- a case ----------
-let ready = null, run = null;
+let run = null;
 function stop() { if (run) { stash(); clearInterval(run.tick); run = null; } }
 function stash() {
   const { cs, S } = run, was = save.boards[cs.id];
@@ -250,13 +408,11 @@ function stash() {
   if (!run.touched && !was) return;
   if (was && JSON.stringify({ ...was, when: 0 }) === JSON.stringify({ ...b, when: 0 })) return;
   save.boards[cs.id] = { ...b, when: Date.now() };
-  const made = Object.keys(save.boards).filter((k) => MADE.test(k));
-  if (made.length > 20) delete save.boards[made[0]];
   keep(`board-${cs.id}`);
 }
 
 function play(cs) {
-  stop();
+  stop(); leaveMenu(); here = cs.id;
   const n = cs.n, V = n - 1, G = compile(cs), tier = TIERS[cs.tier - 1], b = save.boards[cs.id];
   const fresh = () => ({ at: Array(n).fill(null), x: [], pen: {} });
   const won = save.solved[cs.id], right = b?.at?.length === n && b.at.every((c, p) => c === cs.solution[p]);
@@ -274,7 +430,7 @@ function play(cs) {
   const roomAt = (c) => cs.rooms[Math.floor(c / n)]?.[c % n];
 
   app.innerHTML = `<main class="case${n > 8 ? ' big' : ''}">
-    <header><a href="#" class="back">All cases</a><div><h1>${esc(cs.title)}</h1><p>${tier.name}</p></div><time aria-label="Time taken">0:00</time>${shareButton('Share this case')}<button class="text" data-rules>How to play</button></header>
+    <header><a href="${MADE.test(cs.id) ? '#designer' : '#'}" class="back">${MADE.test(cs.id) ? 'Level designer' : 'All cases'}</a><div><h1>${esc(cs.title)}</h1><p>${levelName(tier)}${MADE.test(cs.id) ? `, case ${numberOf(cs.id)}` : ''}</p></div><time aria-label="Time taken">0:00</time>${shareButton('Share this case')}<button class="text" data-rules>How to play</button></header>
     <section class="plan">
       <div class="frame"><svg class="board" viewBox="${-M} ${-M} ${n * 100 + M + 12} ${n * 100 + M + 12}" role="group" aria-label="${cs.outdoor ? 'Map' : 'Floor plan'}">${floorDefs(cs.floors, 'f', cs.tints)}
         ${[...Array(n).keys()].map((i) => `<text class="axis" x="${i * 100 + 50}" y="${-M * 0.48}" font-size="${M * 0.58}" text-anchor="middle">${i + 1}</text><text class="axis" x="${-M * 0.55}" y="${i * 100 + 50 + M * 0.2}" font-size="${M * 0.58}" text-anchor="middle">${i + 1}</text>`).join('')}
@@ -531,7 +687,7 @@ function play(cs) {
     const d = dialog(`<div class="verdict"><div class="mug">${portrait(c)}</div><h2>${c.name} did it.</h2>
       <p>${verdict()} ${cs.liar ? '' : 'Everyone told you the truth. Nobody told you the whole of it.'}</p>
       <p>Solved in ${clock(run.time)}${hints(run.help)}.${old ? (record ? ` That beats your best of ${clock(old.time)}.` : ` Your best is ${clock(old.time)}.`) : ''}</p>
-      <div class="row">${nextCase ? `<a class="go" href="#${nextCase.id}" data-close>Next case: ${esc(nextCase.title)}</a>` : '<a class="go" href="#" data-close>All cases</a>'}<button data-full>See how to solve it</button><button data-again>Play again</button></div></div>`);
+      <div class="row">${nextCase ? `<a class="go" href="#${nextCase.id}" data-close>Next case: ${esc(nextCase.title)}</a>` : `<a class="go" href="${MADE.test(cs.id) ? '#designer' : '#'}" data-close>${MADE.test(cs.id) ? 'Your cases' : 'All cases'}</a>`}<button data-full>See how to solve it</button><button data-again>Play again</button></div></div>`);
     $('[data-full]', d).onclick = () => { d.close(); walkthrough(); };
     $('[data-again]', d).onclick = () => { d.close(); again(); };
   }
@@ -603,7 +759,7 @@ function play(cs) {
   if (!save.rules) rules();
 }
 
-addEventListener('keydown', (e) => run?.keys?.(e));
+addEventListener('keydown', (e) => (run ? run.keys?.(e) : menuKeys?.(e)));
 addEventListener('pagehide', () => run && stash());
 
 function route() {
@@ -611,15 +767,13 @@ function route() {
   maker?.terminate(); maker = null;
   const id = decodeURIComponent(location.hash.slice(1)), known = cases.find((c) => c.id === id), m = id.match(MADE);
   if (known) play(known);
+  else if (m && save.made[id]?.cs) play(dress(save.made[id].cs, id));
   else if (m) {
-    if (ready?.id === id) play(ready);
-    else {
-      stop();
-      app.innerHTML = '<p class="loading" role="status">Opening the case file. Big boards can take a few seconds.</p>';
-      if (!TIERS[m[2] - 1]) { location.hash = ''; return; }
-      make(+m[2], +m[3], false, () => {}, m[1] === 'out').then((cs) => { if (location.hash.slice(1) !== id) return; if (cs) play(cs); else { location.hash = ''; } });
-    }
-  } else home();
+    stop(); leaveMenu();
+    app.innerHTML = '<p class="loading" role="status">Opening the case file. Big boards can take a few seconds.</p>';
+    make(+m[2], +m[3], false, () => {}, m[1] === 'out').then((cs) => { if (location.hash.slice(1) !== id) return; if (cs) play(cs); else app.innerHTML = `<div class="loading"><p role="status">There’s no case with the number ${numberOf(id)}. Check it with whoever sent it to you.</p><p><a href="#designer">Level designer</a></p></div>`; });
+  } else if (id === 'designer') designer();
+  else { home(); return; }
   scrollTo(0, 0);
 }
 addEventListener('hashchange', route);
