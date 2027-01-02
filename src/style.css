@@ -115,6 +115,8 @@ time { font-weight: 700; font-size: 20px; font-variant-numeric: tabular-nums; }
 .key svg { width: 34px; height: 33px; } .key i { width: 16px; height: 16px; border: 2px solid var(--ink); }
 .key .rooms { display: none; }
 .intro { font-size: 18px; max-width: 60ch; }
+.waterline { display: flex; align-items: center; gap: 10px; margin-top: 12px; padding: 6px 14px 6px 8px; border-radius: 6px; background: #d3eef0; border: 2px solid #4b9ba0; max-width: max-content; }
+.waterline.deep { background: #d3e3f3; border-color: #3a7fae; } .waterline svg { width: 40px; flex: none; }
 .perjury { background: var(--ink); color: #fff; padding: 10px 14px; border-radius: 6px; margin-top: 12px; }
 .cast { margin: 12px 0; display: grid; gap: 6px; }
 .person { width: 100%; text-align: left; display: grid; grid-template-columns: 54px 1fr; gap: 0 12px; align-items: center; padding: 7px 12px 7px 8px; border-color: transparent; font-weight: 400; line-height: 1.3; }
